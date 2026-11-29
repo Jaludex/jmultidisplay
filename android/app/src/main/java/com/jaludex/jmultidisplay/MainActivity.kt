@@ -5,7 +5,6 @@ import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Bundle
-import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -18,6 +17,7 @@ import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
@@ -28,11 +28,16 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         private const val HOST = "127.0.0.1"
         private const val PORT = 27183
         private const val MIME_AVC = "video/avc"
+        private const val PING_INTERVAL_NS = 2_000_000_000L
     }
 
     @Volatile
     private var running = false
+    @Volatile
+    private var activeSocket: Socket? = null
     private var workerThread: Thread? = null
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
     private lateinit var surfaceView: SurfaceView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,6 +58,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun enterFullscreen() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION")
             window.setDecorFitsSystemWindows(false)
             window.insetsController?.let { controller ->
                 controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
@@ -72,14 +78,21 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        startWorker(holder.surface)
-    }
+    override fun surfaceCreated(holder: SurfaceHolder) = Unit
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        if (width != surfaceWidth || height != surfaceHeight || workerThread == null) {
+            surfaceWidth = width
+            surfaceHeight = height
+            startWorker(holder.surface, width, height)
+        }
+    }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         stopWorker()
+        surfaceWidth = 0
+        surfaceHeight = 0
     }
 
     override fun onDestroy() {
@@ -87,19 +100,24 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         super.onDestroy()
     }
 
-    private fun startWorker(surface: Surface) {
+    private fun startWorker(surface: Surface, width: Int, height: Int) {
         stopWorker()
         running = true
-        workerThread = Thread({ connectionLoop(surface) }, "jmd-stream").apply { start() }
+        workerThread = Thread({ connectionLoop(surface, width, height) }, "jmd-stream").apply {
+            start()
+        }
     }
 
     private fun stopWorker() {
         running = false
+        runCatching { activeSocket?.close() }
+        activeSocket = null
         workerThread?.interrupt()
+        workerThread?.join(500)
         workerThread = null
     }
 
-    private fun queryDisplayInfo(): IntArray {
+    private fun queryDpiAndRefreshMhz(): Pair<Int, Int> {
         val dpi = resources.displayMetrics.densityDpi
         val refreshHz = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             display?.refreshRate ?: 60f
@@ -107,16 +125,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             @Suppress("DEPRECATION")
             windowManager.defaultDisplay.refreshRate
         }
-        val (width, height) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = windowManager.currentWindowMetrics.bounds
-            bounds.width() to bounds.height()
-        } else {
-            val dm = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.getRealMetrics(dm)
-            dm.widthPixels to dm.heightPixels
-        }
-        return intArrayOf(width, height, dpi, (refreshHz * 1000f).roundToInt())
+        return dpi to (refreshHz * 1000f).roundToInt()
     }
 
     private fun configureLowLatency(codec: MediaCodec, format: MediaFormat) {
@@ -124,7 +133,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
         }
         // Claves específicas de fabricante para reducir el buffering interno del decodificador.
-        val name = codec.name.lowercase()
+        val name = codec.name.lowercase(Locale.US)
         when {
             name.contains("qcom") || name.contains("qti") ->
                 format.setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
@@ -133,31 +142,50 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun connectionLoop(surface: Surface) {
+    private fun connectionLoop(surface: Surface, reqWidth: Int, reqHeight: Int) {
         while (running) {
             var socket: Socket? = null
             var codec: MediaCodec? = null
             var drainThread: Thread? = null
+            val sessionAlive = AtomicBoolean(true)
             try {
                 val s = Socket().apply {
                     tcpNoDelay = true
                     connect(InetSocketAddress(HOST, PORT), 2000)
                 }
                 socket = s
-                Log.i(TAG, "Connected to $HOST:$PORT")
+                activeSocket = s
+                Log.i(TAG, "Connected to $HOST:$PORT (surface=${reqWidth}x${reqHeight})")
 
-                val info = queryDisplayInfo()
-                Protocol.writeHello(s.getOutputStream(), info[0], info[1], info[2], info[3])
+                val (dpi, refreshMhz) = queryDpiAndRefreshMhz()
+                val out = s.getOutputStream()
+                Protocol.writeHello(out, reqWidth, reqHeight, dpi, refreshMhz)
 
+                val input = DataInputStream(BufferedInputStream(s.getInputStream(), 256 * 1024))
+                var config: ConfigPayload? = null
+                while (running && config == null) {
+                    val frame = Protocol.readFrame(input)
+                    if (frame.type == FrameType.CONFIG) {
+                        config = Protocol.decodeConfigPayload(frame.payload)
+                    }
+                }
+                val cfg = config ?: break
+
+                // Asignar codec antes de configure() para no fugar instancias OMX si falla.
                 val decoder = MediaCodec.createDecoderByType(MIME_AVC)
-                val format = MediaFormat.createVideoFormat(MIME_AVC, info[0], info[1])
+                codec = decoder
+                val format = MediaFormat.createVideoFormat(MIME_AVC, cfg.width, cfg.height)
+                if (cfg.rotationDeg != 0) {
+                    format.setInteger(MediaFormat.KEY_ROTATION, cfg.rotationDeg)
+                }
                 configureLowLatency(decoder, format)
                 decoder.configure(format, surface, null, 0)
                 decoder.start()
-                codec = decoder
-                Log.i(TAG, "Decoder started: ${decoder.name} (${info[0]}x${info[1]})")
+                Log.i(
+                    TAG,
+                    "Decoder started: ${decoder.name} (${cfg.width}x${cfg.height}, rot=${cfg.rotationDeg})",
+                )
 
-                val sessionAlive = AtomicBoolean(true)
                 drainThread = Thread({
                     val bufInfo = MediaCodec.BufferInfo()
                     while (running && sessionAlive.get()) {
@@ -173,33 +201,47 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     }
                 }, "jmd-drain").apply { start() }
 
-                val input = DataInputStream(BufferedInputStream(s.getInputStream(), 256 * 1024))
+                var lastPingNs = 0L
                 while (running) {
-                    val frame = Protocol.readFrame(input)
-                    if (frame.type != FrameType.VIDEO || frame.payload.isEmpty()) continue
-
-                    val inIdx = decoder.dequeueInputBuffer(10_000)
-                    if (inIdx < 0) continue
-                    val inBuf = decoder.getInputBuffer(inIdx) ?: continue
-                    inBuf.clear()
-                    if (frame.payload.size > inBuf.capacity()) {
-                        Log.w(TAG, "Dropping oversized AU: ${frame.payload.size} > ${inBuf.capacity()}")
-                        decoder.queueInputBuffer(inIdx, 0, 0, frame.ptsUs, 0)
-                        continue
+                    val nowNs = System.nanoTime()
+                    if (nowNs - lastPingNs >= PING_INTERVAL_NS) {
+                        Protocol.writePing(out, nowNs / 1000L)
+                        lastPingNs = nowNs
                     }
-                    inBuf.put(frame.payload)
-                    decoder.queueInputBuffer(inIdx, 0, frame.payload.size, frame.ptsUs, 0)
+
+                    val frame = Protocol.readFrame(input)
+                    when (frame.type) {
+                        FrameType.PONG -> {
+                            val rttMs = (System.nanoTime() / 1000L - frame.ptsUs) / 1000.0
+                            Log.i(TAG, String.format(Locale.US, "PING RTT: %.2f ms", rttMs))
+                        }
+                        FrameType.VIDEO -> {
+                            if (frame.payload.isEmpty()) continue
+                            val inIdx = decoder.dequeueInputBuffer(10_000)
+                            if (inIdx < 0) continue
+                            val inBuf = decoder.getInputBuffer(inIdx) ?: continue
+                            inBuf.clear()
+                            if (frame.payload.size > inBuf.capacity()) {
+                                Log.w(TAG, "Dropping oversized AU: ${frame.payload.size} > ${inBuf.capacity()}")
+                                decoder.queueInputBuffer(inIdx, 0, 0, frame.ptsUs, 0)
+                                continue
+                            }
+                            inBuf.put(frame.payload)
+                            decoder.queueInputBuffer(inIdx, 0, frame.payload.size, frame.ptsUs, 0)
+                        }
+                    }
                 }
-                sessionAlive.set(false)
             } catch (e: Exception) {
                 if (running) {
                     Log.w(TAG, "Stream session ended: ${e.message}")
                 }
             } finally {
+                sessionAlive.set(false)
                 drainThread?.interrupt()
                 runCatching { codec?.stop() }
                 runCatching { codec?.release() }
                 runCatching { socket?.close() }
+                if (activeSocket === socket) activeSocket = null
                 drainThread?.join(200)
             }
 
