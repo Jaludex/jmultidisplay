@@ -1,6 +1,8 @@
 use std::env;
+use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,17 +13,17 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use protocol::{
-    CONFIG_SIZE, DisplayPlan, FrameHeader, FrameType, HEADER_SIZE, HelloPayload, plan_display,
+    CONFIG_SIZE, DisplayPlan, FrameHeader, FrameType, HEADER_SIZE, HelloPayload, InputAction,
+    InputPayload, plan_display,
 };
 
-const MAX_ENC_WIDTH: u32 = 1920;
-const MAX_ENC_HEIGHT: u32 = 1080;
 const VIRTUAL_MONITOR_NAME: &str = "jmultidisplay";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
     fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+    fn ioctl(fd: i32, req: u64, ...) -> i32;
 }
 
 extern "C" fn on_signal(_sig: i32) {
@@ -29,7 +31,7 @@ extern "C" fn on_signal(_sig: i32) {
 }
 
 fn install_signal_handlers() {
-    // Asegura que Drop destruya el monitor virtual al recibir SIGINT (2) o SIGTERM (15).
+    // Asegura que Drop destruya el monitor virtual y uinput al recibir SIGINT (2) o SIGTERM (15).
     unsafe {
         signal(2, on_signal);
         signal(15, on_signal);
@@ -48,12 +50,39 @@ enum EncoderMode {
     Openh264,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PerfMode {
+    Quality,
+    Balanced,
+    Performance,
+}
+
+impl PerfMode {
+    fn params(self) -> (u32, u32, u32, u32) {
+        // (max_enc_w, max_enc_h, default_bitrate_kbps, keepalive_ms)
+        match self {
+            Self::Quality => (1920, 1080, 20000, 16),
+            Self::Balanced => (1600, 900, 12000, 16),
+            Self::Performance => (1280, 720, 8000, 12),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Quality => "quality",
+            Self::Balanced => "balanced",
+            Self::Performance => "performance",
+        }
+    }
+}
+
 struct CliArgs {
     host: String,
     port: u16,
     source: SourceMode,
     encoder: EncoderMode,
-    bitrate_kbps: u32,
+    mode: PerfMode,
+    bitrate_override: Option<u32>,
 }
 
 fn parse_args() -> Result<CliArgs, String> {
@@ -62,7 +91,8 @@ fn parse_args() -> Result<CliArgs, String> {
         port: 27183,
         source: SourceMode::Kde,
         encoder: EncoderMode::Nvenc,
-        bitrate_kbps: 20000,
+        mode: PerfMode::Quality,
+        bitrate_override: None,
     };
     let mut args = env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -77,10 +107,17 @@ fn parse_args() -> Result<CliArgs, String> {
                     .map_err(|_| "puerto inválido".to_string())?;
             }
             "--bitrate" => {
-                cfg.bitrate_kbps = next(&mut args, "--bitrate")?
+                let kbps = next(&mut args, "--bitrate")?
                     .parse()
                     .map_err(|_| "bitrate inválido".to_string())?;
+                cfg.bitrate_override = Some(kbps);
             }
+            "--mode" => match next(&mut args, "--mode")?.as_str() {
+                "quality" => cfg.mode = PerfMode::Quality,
+                "balanced" => cfg.mode = PerfMode::Balanced,
+                "performance" => cfg.mode = PerfMode::Performance,
+                other => return Err(format!("modo desconocido: {other} (usa quality|balanced|performance)")),
+            },
             "--source" => match next(&mut args, "--source")?.as_str() {
                 "kde" => cfg.source = SourceMode::Kde,
                 "test" => cfg.source = SourceMode::Test,
@@ -93,7 +130,7 @@ fn parse_args() -> Result<CliArgs, String> {
             },
             "-h" | "--help" => {
                 println!(
-                    "Uso: jmultidisplay-host [--host 127.0.0.1] [--port 27183] [--source kde|test] [--encoder nvenc|openh264] [--bitrate 20000]"
+                    "Uso: jmultidisplay-host [--mode quality|balanced|performance] [--bitrate <kbps>] [--encoder nvenc|openh264] [--source kde|test] [--host 127.0.0.1] [--port 27183]"
                 );
                 std::process::exit(0);
             }
@@ -101,6 +138,74 @@ fn parse_args() -> Result<CliArgs, String> {
         }
     }
     Ok(cfg)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DesktopLayout {
+    virt_x: i32,
+    virt_y: i32,
+    virt_w: i32,
+    virt_h: i32,
+    total_w: i32,
+    total_h: i32,
+}
+
+fn compute_target_layout(virt_w: u32, virt_h: u32) -> DesktopLayout {
+    let mut max_right = 0i32;
+    let mut max_bottom = 0i32;
+    let virt_name = format!("Virtual-{VIRTUAL_MONITOR_NAME}");
+
+    if let Ok(out) = Command::new("kscreen-doctor").arg("-j").output() {
+        if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+            if let Some(outputs) = json.get("outputs").and_then(|v| v.as_array()) {
+                for o in outputs {
+                    let enabled = o.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let rep = o.get("replicationSource").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let name = o.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    if !enabled || rep != 0 || name == virt_name {
+                        continue;
+                    }
+                    let x = o.pointer("/pos/x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                    let y = o.pointer("/pos/y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                    let w = o.pointer("/size/width").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                    let h = o.pointer("/size/height").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                    max_right = max_right.max(x + w);
+                    max_bottom = max_bottom.max(y + h);
+                }
+            }
+        }
+    }
+
+    let virt_x = if max_right > 0 { max_right } else { 1920 };
+    let virt_y = 0;
+    let vw = virt_w as i32;
+    let vh = virt_h as i32;
+    DesktopLayout {
+        virt_x,
+        virt_y,
+        virt_w: vw,
+        virt_h: vh,
+        total_w: (virt_x + vw).max(max_right).max(1),
+        total_h: (virt_y + vh).max(max_bottom).max(1),
+    }
+}
+
+fn align_virtual_output_flush(layout: DesktopLayout) {
+    // Coloca el monitor virtual pegado al borde derecho del principal (sin huecos) y fuerza el primer repintado.
+    let out_pos = format!("output.Virtual-{VIRTUAL_MONITOR_NAME}.position");
+    let _ = Command::new("kscreen-doctor")
+        .arg(format!("{out_pos}.{},{}", layout.virt_x, layout.virt_y + 1))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    thread::sleep(Duration::from_millis(100));
+    let _ = Command::new("kscreen-doctor")
+        .arg(format!("{out_pos}.{},{}", layout.virt_x, layout.virt_y))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 struct VirtualMonitor {
@@ -168,23 +273,6 @@ impl Drop for VirtualMonitor {
     }
 }
 
-fn find_virtual_output_pos() -> Option<(i32, i32)> {
-    let out = Command::new("kscreen-doctor").arg("-o").output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let marker = format!("Virtual-{VIRTUAL_MONITOR_NAME}");
-    let mut in_target = false;
-    for line in text.lines() {
-        if line.contains("Output:") {
-            in_target = line.contains(&marker);
-        } else if in_target && line.contains("Geometry:") {
-            let coords = line.split("Geometry:").nth(1)?.trim().split_whitespace().next()?;
-            let (xs, ys) = coords.split_once(',')?;
-            return Some((xs.parse().ok()?, ys.parse().ok()?));
-        }
-    }
-    None
-}
-
 fn find_kwin_pipewire_serial(target_media_name: &str) -> Option<u64> {
     let output = Command::new("pw-dump").output().ok()?;
     if !output.status.success() {
@@ -214,12 +302,182 @@ fn find_kwin_pipewire_serial(target_media_name: &str) -> Option<u64> {
     None
 }
 
+// --- Inyección de input táctil/puntero vía /dev/uinput ---
+
+const UI_SET_EVBIT: u64 = 0x4004_5564;
+const UI_SET_KEYBIT: u64 = 0x4004_5565;
+const UI_SET_ABSBIT: u64 = 0x4004_5567;
+const UI_SET_PROPBIT: u64 = 0x4004_556e;
+const UI_DEV_SETUP: u64 = 0x405c_5503;
+const UI_ABS_SETUP: u64 = 0x401c_5504;
+const UI_DEV_CREATE: u64 = 0x5501;
+const UI_DEV_DESTROY: u64 = 0x5502;
+
+const EV_SYN: u16 = 0x00;
+const EV_KEY: u16 = 0x01;
+const EV_ABS: u16 = 0x03;
+const SYN_REPORT: u16 = 0x00;
+const BTN_LEFT: u16 = 0x110;
+const ABS_X: u16 = 0x00;
+const ABS_Y: u16 = 0x01;
+const INPUT_PROP_POINTER: u64 = 0x00;
+
+#[repr(C)]
+struct UinputAbsSetup {
+    code: u16,
+    _pad: u16,
+    value: i32,
+    minimum: i32,
+    maximum: i32,
+    fuzz: i32,
+    flat: i32,
+    resolution: i32,
+}
+
+#[repr(C)]
+struct UinputSetup {
+    bustype: u16,
+    vendor: u16,
+    product: u16,
+    version: u16,
+    name: [u8; 80],
+    ff_effects_max: u32,
+}
+
+#[repr(C)]
+struct InputEvent {
+    tv_sec: i64,
+    tv_usec: i64,
+    type_: u16,
+    code: u16,
+    value: i32,
+}
+
+struct UinputPointer {
+    file: File,
+    pressed: bool,
+}
+
+impl UinputPointer {
+    fn new() -> Result<Self, String> {
+        let file = OpenOptions::new()
+            .write(true)
+            .open("/dev/uinput")
+            .map_err(|e| format!("no se pudo abrir /dev/uinput: {e}"))?;
+        let fd = file.as_raw_fd();
+
+        unsafe {
+            if ioctl(fd, UI_SET_EVBIT, EV_SYN as u64) < 0
+                || ioctl(fd, UI_SET_EVBIT, EV_KEY as u64) < 0
+                || ioctl(fd, UI_SET_KEYBIT, BTN_LEFT as u64) < 0
+                || ioctl(fd, UI_SET_EVBIT, EV_ABS as u64) < 0
+                || ioctl(fd, UI_SET_ABSBIT, ABS_X as u64) < 0
+                || ioctl(fd, UI_SET_ABSBIT, ABS_Y as u64) < 0
+                || ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_POINTER) < 0
+            {
+                return Err("fallo configurando bits de uinput".to_string());
+            }
+
+            for code in [ABS_X, ABS_Y] {
+                let abs = UinputAbsSetup {
+                    code,
+                    _pad: 0,
+                    value: 0,
+                    minimum: 0,
+                    maximum: 65535,
+                    fuzz: 0,
+                    flat: 0,
+                    resolution: 0,
+                };
+                if ioctl(fd, UI_ABS_SETUP, &abs as *const UinputAbsSetup) < 0 {
+                    return Err("fallo en UI_ABS_SETUP".to_string());
+                }
+            }
+
+            let mut name = [0u8; 80];
+            let label = b"jmultidisplay-pointer";
+            name[..label.len()].copy_from_slice(label);
+            let setup = UinputSetup {
+                bustype: 0x03, // BUS_USB
+                vendor: 0x1234,
+                product: 0x5678,
+                version: 1,
+                name,
+                ff_effects_max: 0,
+            };
+            if ioctl(fd, UI_DEV_SETUP, &setup as *const UinputSetup) < 0
+                || ioctl(fd, UI_DEV_CREATE) < 0
+            {
+                return Err("fallo creando dispositivo uinput".to_string());
+            }
+        }
+
+        Ok(Self { file, pressed: false })
+    }
+
+    fn emit(&mut self, type_: u16, code: u16, value: i32) {
+        let ev = InputEvent {
+            tv_sec: 0,
+            tv_usec: 0,
+            type_,
+            code,
+            value,
+        };
+        let bytes = unsafe {
+            std::slice::from_raw_parts(&ev as *const InputEvent as *const u8, size_of::<InputEvent>())
+        };
+        let _ = self.file.write_all(bytes);
+    }
+
+    fn inject(&mut self, input: InputPayload, layout: DesktopLayout) {
+        if input.pointer_id != 0 {
+            return;
+        }
+        let gx = layout.virt_x as f64 + (input.x_norm.min(65535) as f64 / 65535.0) * layout.virt_w as f64;
+        let gy = layout.virt_y as f64 + (input.y_norm.min(65535) as f64 / 65535.0) * layout.virt_h as f64;
+        let ax = ((gx / layout.total_w.max(1) as f64) * 65535.0)
+            .round()
+            .clamp(0.0, 65535.0) as i32;
+        let ay = ((gy / layout.total_h.max(1) as f64) * 65535.0)
+            .round()
+            .clamp(0.0, 65535.0) as i32;
+
+        self.emit(EV_ABS, ABS_X, ax);
+        self.emit(EV_ABS, ABS_Y, ay);
+        match input.action {
+            InputAction::Down => {
+                self.emit(EV_KEY, BTN_LEFT, 1);
+                self.pressed = true;
+            }
+            InputAction::Up => {
+                self.emit(EV_KEY, BTN_LEFT, 0);
+                self.pressed = false;
+            }
+            InputAction::Move => {}
+        }
+        self.emit(EV_SYN, SYN_REPORT, 0);
+    }
+}
+
+impl Drop for UinputPointer {
+    fn drop(&mut self) {
+        if self.pressed {
+            self.emit(EV_KEY, BTN_LEFT, 0);
+            self.emit(EV_SYN, SYN_REPORT, 0);
+        }
+        unsafe {
+            ioctl(self.file.as_raw_fd(), UI_DEV_DESTROY);
+        }
+    }
+}
+
 fn build_pipeline_desc(
     source: SourceMode,
     pw_serial: Option<u64>,
     plan: DisplayPlan,
     encoder: EncoderMode,
     bitrate_kbps: u32,
+    keepalive_ms: u32,
 ) -> String {
     let source_desc = match source {
         SourceMode::Kde => {
@@ -230,15 +488,25 @@ fn build_pipeline_desc(
                 ""
             };
             // Evita que WirePlumber haga fallback a la webcam si el nodo KWin desaparece.
-            format!(
-                "pipewiresrc target-object={serial} keepalive-time=33 do-timestamp=true \
+            let base = format!(
+                "pipewiresrc target-object={serial} keepalive-time={keepalive_ms} do-timestamp=true \
                  stream-properties=\"props,node.dont-fallback=(boolean)true,node.dont-reconnect=(boolean)true\" ! \
-                 glupload ! {flip}glcolorconvert ! gldownload ! video/x-raw,format=NV12"
-            )
+                 glupload ! {flip}"
+            );
+            match encoder {
+                // NVENC acepta GLMemory RGBA directamente: zero-copy en GPU a 60 fps.
+                EncoderMode::Nvenc => {
+                    format!("{base}queue max-size-buffers=2 leaky=downstream")
+                }
+                EncoderMode::Openh264 => {
+                    format!("{base}glcolorconvert ! gldownload ! video/x-raw,format=NV12 ! queue max-size-buffers=2 leaky=downstream")
+                }
+            }
         }
         SourceMode::Test => format!(
             "videotestsrc is-live=true pattern=ball ! \
-             video/x-raw,width={},height={},framerate=60/1,format=NV12",
+             video/x-raw,width={},height={},framerate=60/1,format=NV12 ! \
+             queue max-size-buffers=2 leaky=downstream",
             plan.config.width, plan.config.height
         ),
     };
@@ -305,18 +573,22 @@ fn handle_client(mut reader: TcpStream, cfg: &CliArgs) -> Result<(), String> {
         return Err(format!("primer mensaje inesperado: {:?}", hdr.frame_type));
     }
     let hello = HelloPayload::decode(&payload).map_err(|e| format!("HELLO inválido: {e}"))?;
-    let plan = plan_display(hello, MAX_ENC_WIDTH, MAX_ENC_HEIGHT);
+    let (max_w, max_h, default_bitrate, keepalive_ms) = cfg.mode.params();
+    let bitrate_kbps = cfg.bitrate_override.unwrap_or(default_bitrate);
+    let plan = plan_display(hello, max_w, max_h);
     println!(
-        "HELLO: {}x{} @ {:.2} Hz, {} dpi -> monitor {}x{}, stream {}x{} (rot={}°)",
+        "HELLO: {}x{} @ {:.2} Hz, {} dpi [modo={}] -> monitor {}x{}, stream {}x{} (rot={}°, {} kbps)",
         hello.width,
         hello.height,
         hello.refresh_mhz as f64 / 1000.0,
         hello.dpi,
+        cfg.mode.as_str(),
         plan.virtual_width,
         plan.virtual_height,
         plan.config.width,
         plan.config.height,
-        plan.config.rotation_deg
+        plan.config.rotation_deg,
+        bitrate_kbps
     );
 
     let writer = Arc::new(Mutex::new(
@@ -342,9 +614,24 @@ fn handle_client(mut reader: TcpStream, cfg: &CliArgs) -> Result<(), String> {
         SourceMode::Test => None,
     };
 
+    let layout = compute_target_layout(plan.virtual_width, plan.virtual_height);
+    let mut pointer = match UinputPointer::new() {
+        Ok(p) => {
+            println!(
+                "Input táctil activo (/dev/uinput) mapeado a {}x{}+{}+{} (escritorio {}x{})",
+                layout.virt_w, layout.virt_h, layout.virt_x, layout.virt_y, layout.total_w, layout.total_h
+            );
+            Some(p)
+        }
+        Err(e) => {
+            eprintln!("Aviso: input táctil deshabilitado ({e})");
+            None
+        }
+    };
+
     let pw_serial = _vmon.as_ref().map(|v| v.pw_serial);
     let pipeline_desc =
-        build_pipeline_desc(cfg.source, pw_serial, plan, cfg.encoder, cfg.bitrate_kbps);
+        build_pipeline_desc(cfg.source, pw_serial, plan, cfg.encoder, bitrate_kbps, keepalive_ms);
     println!("Pipeline: {pipeline_desc}");
 
     let pipeline = gst::parse::launch(&pipeline_desc)
@@ -406,24 +693,9 @@ fn handle_client(mut reader: TcpStream, cfg: &CliArgs) -> Result<(), String> {
     let _ = sink.send_event(force_kf);
 
     if cfg.source == SourceMode::Kde {
-        // KWin no emite frames hasta detectar daño en la salida virtual; un toque de 1 px lo dispara.
-        thread::spawn(|| {
+        thread::spawn(move || {
             thread::sleep(Duration::from_millis(250));
-            let (x, y) = find_virtual_output_pos().unwrap_or((2944, 0));
-            let out_name = format!("output.Virtual-{VIRTUAL_MONITOR_NAME}.position");
-            let _ = Command::new("kscreen-doctor")
-                .arg(format!("{out_name}.{x},{}", y + 1))
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            thread::sleep(Duration::from_millis(100));
-            let _ = Command::new("kscreen-doctor")
-                .arg(format!("{out_name}.{x},{y}"))
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            align_virtual_output_flush(layout);
         });
     }
 
@@ -441,14 +713,20 @@ fn handle_client(mut reader: TcpStream, cfg: &CliArgs) -> Result<(), String> {
         }
 
         match read_frame(&mut reader) {
-            Ok((h, p)) => {
-                if h.frame_type == FrameType::Ping {
+            Ok((h, p)) => match h.frame_type {
+                FrameType::Ping => {
                     if let Err(e) = write_frame(&writer, FrameType::Pong, h.pts_us, &p) {
                         eprintln!("Error enviando PONG: {e}");
                         break;
                     }
                 }
-            }
+                FrameType::Input => {
+                    if let (Some(ptr), Ok(ev)) = (pointer.as_mut(), InputPayload::decode(&p)) {
+                        ptr.inject(ev, layout);
+                    }
+                }
+                _ => {}
+            },
             Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
                 continue;
             }
@@ -487,7 +765,7 @@ fn main() {
         }
     };
     let _ = listener.set_nonblocking(true);
-    println!("Escuchando TCP en {addr}");
+    println!("Escuchando TCP en {addr} (modo={})", cfg.mode.as_str());
 
     while !STOP.load(Ordering::Relaxed) {
         match listener.accept() {
