@@ -1,0 +1,76 @@
+package com.jaludex.jmultidisplay
+
+import java.io.DataInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+object FrameType {
+    const val HELLO: Byte = 1
+    const val CONFIG: Byte = 2
+    const val VIDEO: Byte = 3
+    const val INPUT: Byte = 4
+    const val PING: Byte = 5
+    const val PONG: Byte = 6
+}
+
+data class Frame(
+    val type: Byte,
+    val ptsUs: Long,
+    val payload: ByteArray,
+)
+
+object Protocol {
+    const val HEADER_SIZE = 13
+    const val HELLO_SIZE = 16
+    private const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
+
+    fun encodeFrame(type: Byte, ptsUs: Long, payload: ByteArray): ByteArray {
+        val buf = ByteBuffer.allocate(HEADER_SIZE + payload.size).order(ByteOrder.BIG_ENDIAN)
+        buf.put(type)
+        buf.putInt(payload.size)
+        buf.putLong(ptsUs)
+        buf.put(payload)
+        return buf.array()
+    }
+
+    fun encodeHelloPayload(width: Int, height: Int, dpi: Int, refreshMhz: Int): ByteArray {
+        return ByteBuffer.allocate(HELLO_SIZE).order(ByteOrder.BIG_ENDIAN)
+            .putInt(width)
+            .putInt(height)
+            .putInt(dpi)
+            .putInt(refreshMhz)
+            .array()
+    }
+
+    fun writeHello(
+        out: OutputStream,
+        width: Int,
+        height: Int,
+        dpi: Int,
+        refreshMhz: Int,
+        ptsUs: Long = 0L,
+    ) {
+        val frame = encodeFrame(FrameType.HELLO, ptsUs, encodeHelloPayload(width, height, dpi, refreshMhz))
+        out.write(frame)
+        out.flush()
+    }
+
+    fun readFrame(input: InputStream): Frame {
+        val dis = if (input is DataInputStream) input else DataInputStream(input)
+        val header = ByteArray(HEADER_SIZE)
+        dis.readFully(header)
+        val bb = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN)
+        val type = bb.get()
+        val length = bb.int
+        val ptsUs = bb.long
+        if (length < 0 || length > MAX_PAYLOAD_BYTES) {
+            throw IOException("Invalid frame payload length: $length")
+        }
+        val payload = ByteArray(length)
+        dis.readFully(payload)
+        return Frame(type, ptsUs, payload)
+    }
+}

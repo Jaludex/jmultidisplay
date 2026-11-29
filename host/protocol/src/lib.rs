@@ -1,0 +1,162 @@
+use std::fmt;
+
+pub const HEADER_SIZE: usize = 13;
+pub const HELLO_SIZE: usize = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FrameType {
+    Hello = 1,
+    Config = 2,
+    Video = 3,
+    Input = 4,
+    Ping = 5,
+    Pong = 6,
+}
+
+impl TryFrom<u8> for FrameType {
+    type Error = ProtocolError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(Self::Hello),
+            2 => Ok(Self::Config),
+            3 => Ok(Self::Video),
+            4 => Ok(Self::Input),
+            5 => Ok(Self::Ping),
+            6 => Ok(Self::Pong),
+            other => Err(ProtocolError::UnknownFrameType(other)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameHeader {
+    pub frame_type: FrameType,
+    pub payload_len: u32,
+    pub pts_us: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelloPayload {
+    pub width: u32,
+    pub height: u32,
+    pub dpi: u32,
+    pub refresh_mhz: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProtocolError {
+    UnknownFrameType(u8),
+    InvalidLength { expected: usize, actual: usize },
+}
+
+impl fmt::Display for ProtocolError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownFrameType(v) => write!(f, "unknown frame type: {v}"),
+            Self::InvalidLength { expected, actual } => {
+                write!(f, "invalid length: expected {expected}, got {actual}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ProtocolError {}
+
+impl FrameHeader {
+    pub fn encode(self) -> [u8; HEADER_SIZE] {
+        let mut buf = [0u8; HEADER_SIZE];
+        buf[0] = self.frame_type as u8;
+        buf[1..5].copy_from_slice(&self.payload_len.to_be_bytes());
+        buf[5..13].copy_from_slice(&self.pts_us.to_be_bytes());
+        buf
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<Self, ProtocolError> {
+        if buf.len() != HEADER_SIZE {
+            return Err(ProtocolError::InvalidLength {
+                expected: HEADER_SIZE,
+                actual: buf.len(),
+            });
+        }
+        let frame_type = FrameType::try_from(buf[0])?;
+        let payload_len = u32::from_be_bytes(buf[1..5].try_into().unwrap());
+        let pts_us = u64::from_be_bytes(buf[5..13].try_into().unwrap());
+        Ok(Self {
+            frame_type,
+            payload_len,
+            pts_us,
+        })
+    }
+}
+
+impl HelloPayload {
+    pub fn encode(self) -> [u8; HELLO_SIZE] {
+        let mut buf = [0u8; HELLO_SIZE];
+        buf[0..4].copy_from_slice(&self.width.to_be_bytes());
+        buf[4..8].copy_from_slice(&self.height.to_be_bytes());
+        buf[8..12].copy_from_slice(&self.dpi.to_be_bytes());
+        buf[12..16].copy_from_slice(&self.refresh_mhz.to_be_bytes());
+        buf
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<Self, ProtocolError> {
+        if buf.len() != HELLO_SIZE {
+            return Err(ProtocolError::InvalidLength {
+                expected: HELLO_SIZE,
+                actual: buf.len(),
+            });
+        }
+        Ok(Self {
+            width: u32::from_be_bytes(buf[0..4].try_into().unwrap()),
+            height: u32::from_be_bytes(buf[4..8].try_into().unwrap()),
+            dpi: u32::from_be_bytes(buf[8..12].try_into().unwrap()),
+            refresh_mhz: u32::from_be_bytes(buf[12..16].try_into().unwrap()),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEST_VECTOR_HELLO: [u8; HEADER_SIZE + HELLO_SIZE] = [
+        0x01, 0x00, 0x00, 0x00, 0x10, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x00, 0x00,
+        0x07, 0x80, 0x00, 0x00, 0x04, 0xb0, 0x00, 0x00, 0x00, 0xe0, 0x00, 0x00, 0xea, 0x60,
+    ];
+
+    #[test]
+    fn hello_roundtrip_matches_shared_vector() {
+        let header = FrameHeader {
+            frame_type: FrameType::Hello,
+            payload_len: HELLO_SIZE as u32,
+            pts_us: 0x0102030405060708,
+        };
+        let payload = HelloPayload {
+            width: 1920,
+            height: 1200,
+            dpi: 224,
+            refresh_mhz: 60000,
+        };
+
+        let mut encoded = Vec::with_capacity(HEADER_SIZE + HELLO_SIZE);
+        encoded.extend_from_slice(&header.encode());
+        encoded.extend_from_slice(&payload.encode());
+        assert_eq!(encoded.as_slice(), &TEST_VECTOR_HELLO);
+
+        assert_eq!(FrameHeader::decode(&TEST_VECTOR_HELLO[..HEADER_SIZE]), Ok(header));
+        assert_eq!(HelloPayload::decode(&TEST_VECTOR_HELLO[HEADER_SIZE..]), Ok(payload));
+    }
+
+    #[test]
+    fn rejects_unknown_frame_type_and_bad_length() {
+        let mut bad = TEST_VECTOR_HELLO[..HEADER_SIZE].to_vec();
+        bad[0] = 99;
+        assert_eq!(FrameHeader::decode(&bad), Err(ProtocolError::UnknownFrameType(99)));
+        assert!(matches!(
+            FrameHeader::decode(&bad[..5]),
+            Err(ProtocolError::InvalidLength { expected: 13, actual: 5 })
+        ));
+    }
+}
