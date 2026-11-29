@@ -13,7 +13,7 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 ## F1. MVP Linux Wayland (Host en Rust)
 
 - [x] Instalar paquetes de desarrollo en Fedora (`gstreamer1-devel`, `gstreamer1-plugins-base-devel`, `pipewire-devel`, `clang-devel`, `dbus-devel`, `wayland-devel`).
-- [x] Implementar host binario en Rust (`host/app` → `jmultidisplay-host`) con `gstreamer 0.25` / `gstreamer-app 0.25`.
+- [x] Implementar host binario en Rust (`host/app` → `jmultidisplay-host`) modularizado por plataforma (`platform_linux.rs` + stub `platform_windows.rs`) con auto-detección de codificador H.264 (`--encoder auto`: NVENC, VA-API, QSV, AMF, MF, OpenH264).
 - [x] Monitor virtual KDE vía `krfb-virtualmonitor` (`LIBGL_ALWAYS_SOFTWARE=1` → DMABuf lineal `modifier=0`) + pipeline GPU zero-copy (`glupload ! [glvideoflip] ! queue ! nvh264enc`) alcanzando **~60 fps** (`TX: 61.9–64.2 fps`).
 - [x] Posicionamiento automático sin huecos vía `kscreen-doctor -j` (ignora salidas espejadas con `replicationSource != 0` como `Virtual-1` y coloca `Virtual-jmultidisplay` en `1920,0` pegado al borde derecho de `eDP-1`).
 - [x] Modos de resolución/rendimiento (`--mode quality|balanced|performance`):
@@ -27,9 +27,9 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 ## F2. Input táctil y stylus
 
 - [x] Trama `INPUT` en protocolo v0 (`action`, `pointer_id`, `x_norm`, `y_norm` `0..=65535`) con tests compartidos en Rust y Kotlin.
-- [x] Captura táctil no bloqueante en Android (`SurfaceView.setOnTouchListener` + cola `ArrayBlockingQueue` + hilo escritor `jmd-tx`).
-- [x] Inyección de eventos en Linux vía `/dev/uinput` (`UinputPointer` con `EV_ABS` + `BTN_LEFT`, sin `sudo` ni diálogos del portal) mapeada al rectángulo del monitor virtual. Verificado en vivo en la Fire HD 10 (`adb shell input tap` movió `org.kde.KWin.activeOutputName` de `eDP-1` a `Virtual-jmultidisplay`).
-- [ ] *(Mejora opcional F2.5)* Gestos multitáctiles (scroll con dos dedos, clic derecho con pulsación larga) y presión de stylus (`ABS_PRESSURE`).
+- [x] Captura multitáctil no bloqueante en Android (hasta 10 dedos, `ACTION_DOWN`/`POINTER_DOWN`/`MOVE`/`POINTER_UP`/`UP` + cola `ArrayBlockingQueue` + hilo escritor `jmd-tx`).
+- [x] Pantalla táctil nativa multitáctil en Linux vía `/dev/uinput` (protocolo Multi-Touch Tipo B `EV_ABS` + `INPUT_PROP_DIRECT` + `BTN_TOUCH`) vinculada automáticamente a `Virtual-jmultidisplay` por D-Bus (`org.kde.KWin.InputDevice.outputName`) para gestos nativos de Wayland (`--input pointer` mantenido como opción). Verificado en vivo (`ListTouch` + `outputName='Virtual-jmultidisplay'`).
+- [ ] *(Mejora opcional F2.5)* Presión de stylus (`ABS_PRESSURE` / `TOOL_PEN`).
 
 ## F3. Host Windows 10/11
 
