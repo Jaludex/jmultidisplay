@@ -28,10 +28,17 @@ data class ConfigPayload(
     val rotationDeg: Int,
 )
 
+object InputAction {
+    const val DOWN: Byte = 0
+    const val MOVE: Byte = 1
+    const val UP: Byte = 2
+}
+
 object Protocol {
     const val HEADER_SIZE = 13
     const val HELLO_SIZE = 16
     const val CONFIG_SIZE = 12
+    const val INPUT_SIZE = 10
     private const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
 
     fun encodeFrame(type: Byte, ptsUs: Long, payload: ByteArray): ByteArray {
@@ -68,6 +75,22 @@ object Protocol {
     fun writePing(out: OutputStream, ptsUs: Long) {
         out.write(encodeFrame(FrameType.PING, ptsUs, ByteArray(0)))
         out.flush()
+    }
+
+    fun encodeInputFrame(
+        action: Byte,
+        pointerId: Byte,
+        xNorm: Int,
+        yNorm: Int,
+        ptsUs: Long = 0L,
+    ): ByteArray {
+        val payload = ByteBuffer.allocate(INPUT_SIZE).order(ByteOrder.BIG_ENDIAN)
+            .put(action)
+            .put(pointerId)
+            .putInt(xNorm)
+            .putInt(yNorm)
+            .array()
+        return encodeFrame(FrameType.INPUT, ptsUs, payload)
     }
 
     fun decodeConfigPayload(payload: ByteArray): ConfigPayload {
