@@ -1,0 +1,10 @@
+.agent/
+target/
+**/build/
+.gradle/
+local.properties
+*.apk
+.idea/
+*.iml
+__pycache__/
+.kotlin/
