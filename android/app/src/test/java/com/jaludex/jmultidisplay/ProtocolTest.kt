@@ -27,6 +27,15 @@ class ProtocolTest {
         0x00, 0x00, 0x00, 0x5a,
     )
 
+    // Vector compartido de INPUT con host/protocol (Rust): Down, id=0, x=32768, y=16384, pts=0
+    private val sharedInputVector = byteArrayOf(
+        0x04, 0x00, 0x00, 0x00, 0x0a,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+        0x00, 0x00, 0x80.toByte(), 0x00,
+        0x00, 0x00, 0x40, 0x00,
+    )
+
     @Test
     fun helloRoundtripMatchesSharedVector() {
         val out = ByteArrayOutputStream()
@@ -54,5 +63,17 @@ class ProtocolTest {
         assertEquals(0L, frame.ptsUs)
         val config = Protocol.decodeConfigPayload(frame.payload)
         assertEquals(ConfigPayload(width = 1728, height = 1080, rotationDeg = 90), config)
+    }
+
+    @Test
+    fun inputEncodeMatchesSharedVector() {
+        val bytes = Protocol.encodeInputFrame(
+            action = InputAction.DOWN,
+            pointerId = 0,
+            xNorm = 32768,
+            yNorm = 16384,
+            ptsUs = 0L,
+        )
+        assertArrayEquals(sharedInputVector, bytes)
     }
 }

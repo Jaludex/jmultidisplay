@@ -1,11 +1,13 @@
 package com.jaludex.jmultidisplay
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -18,6 +20,8 @@ import java.io.DataInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
@@ -35,20 +39,42 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private var running = false
     @Volatile
     private var activeSocket: Socket? = null
+    private val txQueue = ArrayBlockingQueue<ByteArray>(128)
     private var workerThread: Thread? = null
     private var surfaceWidth = 0
     private var surfaceHeight = 0
     private lateinit var surfaceView: SurfaceView
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         surfaceView = SurfaceView(this).apply {
             holder.addCallback(this@MainActivity)
+            setOnTouchListener { view, event -> handleTouch(view, event) }
         }
         setContentView(surfaceView)
         enterFullscreen()
+    }
+
+    private fun handleTouch(view: View, event: MotionEvent): Boolean {
+        val action = when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> InputAction.DOWN
+            MotionEvent.ACTION_MOVE -> InputAction.MOVE
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> InputAction.UP
+            else -> return true
+        }
+        val w = view.width.coerceAtLeast(1).toFloat()
+        val h = view.height.coerceAtLeast(1).toFloat()
+        val xNorm = ((event.x / w) * 65535f).roundToInt().coerceIn(0, 65535)
+        val yNorm = ((event.y / h) * 65535f).roundToInt().coerceIn(0, 65535)
+        val frame = Protocol.encodeInputFrame(action, 0, xNorm, yNorm)
+        if (!txQueue.offer(frame)) {
+            txQueue.poll()
+            txQueue.offer(frame)
+        }
+        return true
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -112,6 +138,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         running = false
         runCatching { activeSocket?.close() }
         activeSocket = null
+        txQueue.clear()
         workerThread?.interrupt()
         workerThread?.join(500)
         workerThread = null
@@ -147,6 +174,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             var socket: Socket? = null
             var codec: MediaCodec? = null
             var drainThread: Thread? = null
+            var txThread: Thread? = null
             val sessionAlive = AtomicBoolean(true)
             try {
                 val s = Socket().apply {
@@ -155,6 +183,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 }
                 socket = s
                 activeSocket = s
+                txQueue.clear()
                 Log.i(TAG, "Connected to $HOST:$PORT (surface=${reqWidth}x${reqHeight})")
 
                 val (dpi, refreshMhz) = queryDpiAndRefreshMhz()
@@ -201,14 +230,27 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     }
                 }, "jmd-drain").apply { start() }
 
-                var lastPingNs = 0L
-                while (running) {
-                    val nowNs = System.nanoTime()
-                    if (nowNs - lastPingNs >= PING_INTERVAL_NS) {
-                        Protocol.writePing(out, nowNs / 1000L)
-                        lastPingNs = nowNs
+                txThread = Thread({
+                    var lastPingNs = 0L
+                    while (running && sessionAlive.get()) {
+                        try {
+                            val nowNs = System.nanoTime()
+                            if (nowNs - lastPingNs >= PING_INTERVAL_NS) {
+                                Protocol.writePing(out, nowNs / 1000L)
+                                lastPingNs = nowNs
+                            }
+                            val pkt = txQueue.poll(100, TimeUnit.MILLISECONDS)
+                            if (pkt != null) {
+                                out.write(pkt)
+                                out.flush()
+                            }
+                        } catch (_: Exception) {
+                            break
+                        }
                     }
+                }, "jmd-tx").apply { start() }
 
+                while (running) {
                     val frame = Protocol.readFrame(input)
                     when (frame.type) {
                         FrameType.PONG -> {
@@ -237,11 +279,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 }
             } finally {
                 sessionAlive.set(false)
+                txThread?.interrupt()
                 drainThread?.interrupt()
                 runCatching { codec?.stop() }
                 runCatching { codec?.release() }
                 runCatching { socket?.close() }
                 if (activeSocket === socket) activeSocket = null
+                txThread?.join(200)
                 drainThread?.join(200)
             }
 
