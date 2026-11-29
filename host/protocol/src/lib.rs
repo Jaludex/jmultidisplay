@@ -2,6 +2,7 @@ use std::fmt;
 
 pub const HEADER_SIZE: usize = 13;
 pub const HELLO_SIZE: usize = 16;
+pub const CONFIG_SIZE: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -43,6 +44,20 @@ pub struct HelloPayload {
     pub height: u32,
     pub dpi: u32,
     pub refresh_mhz: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfigPayload {
+    pub width: u32,
+    pub height: u32,
+    pub rotation_deg: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayPlan {
+    pub virtual_width: u32,
+    pub virtual_height: u32,
+    pub config: ConfigPayload,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +132,70 @@ impl HelloPayload {
     }
 }
 
+impl ConfigPayload {
+    pub fn encode(self) -> [u8; CONFIG_SIZE] {
+        let mut buf = [0u8; CONFIG_SIZE];
+        buf[0..4].copy_from_slice(&self.width.to_be_bytes());
+        buf[4..8].copy_from_slice(&self.height.to_be_bytes());
+        buf[8..12].copy_from_slice(&self.rotation_deg.to_be_bytes());
+        buf
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<Self, ProtocolError> {
+        if buf.len() != CONFIG_SIZE {
+            return Err(ProtocolError::InvalidLength {
+                expected: CONFIG_SIZE,
+                actual: buf.len(),
+            });
+        }
+        Ok(Self {
+            width: u32::from_be_bytes(buf[0..4].try_into().unwrap()),
+            height: u32::from_be_bytes(buf[4..8].try_into().unwrap()),
+            rotation_deg: u32::from_be_bytes(buf[8..12].try_into().unwrap()),
+        })
+    }
+}
+
+fn fit_aligned(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if w == 0 || h == 0 {
+        return (max_w.min(1280), max_h.min(720));
+    }
+    let scale = (max_w as f64 / w as f64)
+        .min(max_h as f64 / h as f64)
+        .min(1.0);
+    let sw = (((w as f64 * scale).round() as u32) / 8 * 8).clamp(64, max_w);
+    let sh = (((h as f64 * scale).round() as u32) / 8 * 8).clamp(64, max_h);
+    (sw, sh)
+}
+
+/// Negocia el tamaño del monitor virtual y del stream H.264 dentro de `max_enc_w x max_enc_h`.
+/// En orientación vertical el stream se rota 90° a apaisado para respetar límites HW (ej. 2048x1088).
+pub fn plan_display(hello: HelloPayload, max_enc_w: u32, max_enc_h: u32) -> DisplayPlan {
+    if hello.width >= hello.height {
+        let (enc_w, enc_h) = fit_aligned(hello.width, hello.height, max_enc_w, max_enc_h);
+        DisplayPlan {
+            virtual_width: enc_w,
+            virtual_height: enc_h,
+            config: ConfigPayload {
+                width: enc_w,
+                height: enc_h,
+                rotation_deg: 0,
+            },
+        }
+    } else {
+        let (virt_w, virt_h) = fit_aligned(hello.width, hello.height, max_enc_h, max_enc_w);
+        DisplayPlan {
+            virtual_width: virt_w,
+            virtual_height: virt_h,
+            config: ConfigPayload {
+                width: virt_h,
+                height: virt_w,
+                rotation_deg: 90,
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +203,11 @@ mod tests {
     const TEST_VECTOR_HELLO: [u8; HEADER_SIZE + HELLO_SIZE] = [
         0x01, 0x00, 0x00, 0x00, 0x10, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x00, 0x00,
         0x07, 0x80, 0x00, 0x00, 0x04, 0xb0, 0x00, 0x00, 0x00, 0xe0, 0x00, 0x00, 0xea, 0x60,
+    ];
+
+    const TEST_VECTOR_CONFIG: [u8; HEADER_SIZE + CONFIG_SIZE] = [
+        0x02, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x06, 0xc0, 0x00, 0x00, 0x04, 0x38, 0x00, 0x00, 0x00, 0x5a,
     ];
 
     #[test]
@@ -147,6 +231,59 @@ mod tests {
 
         assert_eq!(FrameHeader::decode(&TEST_VECTOR_HELLO[..HEADER_SIZE]), Ok(header));
         assert_eq!(HelloPayload::decode(&TEST_VECTOR_HELLO[HEADER_SIZE..]), Ok(payload));
+    }
+
+    #[test]
+    fn config_roundtrip_matches_shared_vector() {
+        let header = FrameHeader {
+            frame_type: FrameType::Config,
+            payload_len: CONFIG_SIZE as u32,
+            pts_us: 0,
+        };
+        let payload = ConfigPayload {
+            width: 1728,
+            height: 1080,
+            rotation_deg: 90,
+        };
+
+        let mut encoded = Vec::with_capacity(HEADER_SIZE + CONFIG_SIZE);
+        encoded.extend_from_slice(&header.encode());
+        encoded.extend_from_slice(&payload.encode());
+        assert_eq!(encoded.as_slice(), &TEST_VECTOR_CONFIG);
+
+        assert_eq!(FrameHeader::decode(&TEST_VECTOR_CONFIG[..HEADER_SIZE]), Ok(header));
+        assert_eq!(ConfigPayload::decode(&TEST_VECTOR_CONFIG[HEADER_SIZE..]), Ok(payload));
+    }
+
+    #[test]
+    fn plan_display_handles_landscape_and_portrait() {
+        let landscape = plan_display(
+            HelloPayload { width: 1920, height: 1200, dpi: 240, refresh_mhz: 60000 },
+            1920,
+            1080,
+        );
+        assert_eq!(
+            landscape,
+            DisplayPlan {
+                virtual_width: 1728,
+                virtual_height: 1080,
+                config: ConfigPayload { width: 1728, height: 1080, rotation_deg: 0 },
+            }
+        );
+
+        let portrait = plan_display(
+            HelloPayload { width: 1200, height: 1920, dpi: 240, refresh_mhz: 60000 },
+            1920,
+            1080,
+        );
+        assert_eq!(
+            portrait,
+            DisplayPlan {
+                virtual_width: 1080,
+                virtual_height: 1728,
+                config: ConfigPayload { width: 1728, height: 1080, rotation_deg: 90 },
+            }
+        );
     }
 
     #[test]
