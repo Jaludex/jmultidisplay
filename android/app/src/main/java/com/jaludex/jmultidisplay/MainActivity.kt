@@ -58,21 +58,39 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         enterFullscreen()
     }
 
-    private fun handleTouch(view: View, event: MotionEvent): Boolean {
-        val action = when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> InputAction.DOWN
-            MotionEvent.ACTION_MOVE -> InputAction.MOVE
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> InputAction.UP
-            else -> return true
-        }
-        val w = view.width.coerceAtLeast(1).toFloat()
-        val h = view.height.coerceAtLeast(1).toFloat()
-        val xNorm = ((event.x / w) * 65535f).roundToInt().coerceIn(0, 65535)
-        val yNorm = ((event.y / h) * 65535f).roundToInt().coerceIn(0, 65535)
-        val frame = Protocol.encodeInputFrame(action, 0, xNorm, yNorm)
+    private fun enqueueTouchFrame(action: Byte, pointerId: Int, x: Float, y: Float, w: Float, h: Float) {
+        if (pointerId !in 0..9) return
+        val xNorm = ((x / w) * 65535f).roundToInt().coerceIn(0, 65535)
+        val yNorm = ((y / h) * 65535f).roundToInt().coerceIn(0, 65535)
+        val frame = Protocol.encodeInputFrame(action, pointerId.toByte(), xNorm, yNorm)
         if (!txQueue.offer(frame)) {
             txQueue.poll()
             txQueue.offer(frame)
+        }
+    }
+
+    private fun handleTouch(view: View, event: MotionEvent): Boolean {
+        val w = view.width.coerceAtLeast(1).toFloat()
+        val h = view.height.coerceAtLeast(1).toFloat()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = event.actionIndex
+                enqueueTouchFrame(InputAction.DOWN, event.getPointerId(idx), event.getX(idx), event.getY(idx), w, h)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    enqueueTouchFrame(InputAction.MOVE, event.getPointerId(i), event.getX(i), event.getY(i), w, h)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val idx = event.actionIndex
+                enqueueTouchFrame(InputAction.UP, event.getPointerId(idx), event.getX(idx), event.getY(idx), w, h)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                for (i in 0 until event.pointerCount) {
+                    enqueueTouchFrame(InputAction.UP, event.getPointerId(i), event.getX(i), event.getY(i), w, h)
+                }
+            }
         }
         return true
     }
