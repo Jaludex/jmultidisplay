@@ -22,9 +22,16 @@ data class Frame(
     val payload: ByteArray,
 )
 
+data class ConfigPayload(
+    val width: Int,
+    val height: Int,
+    val rotationDeg: Int,
+)
+
 object Protocol {
     const val HEADER_SIZE = 13
     const val HELLO_SIZE = 16
+    const val CONFIG_SIZE = 12
     private const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
 
     fun encodeFrame(type: Byte, ptsUs: Long, payload: ByteArray): ByteArray {
@@ -56,6 +63,23 @@ object Protocol {
         val frame = encodeFrame(FrameType.HELLO, ptsUs, encodeHelloPayload(width, height, dpi, refreshMhz))
         out.write(frame)
         out.flush()
+    }
+
+    fun writePing(out: OutputStream, ptsUs: Long) {
+        out.write(encodeFrame(FrameType.PING, ptsUs, ByteArray(0)))
+        out.flush()
+    }
+
+    fun decodeConfigPayload(payload: ByteArray): ConfigPayload {
+        if (payload.size != CONFIG_SIZE) {
+            throw IOException("Invalid CONFIG payload length: ${payload.size}")
+        }
+        val bb = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        return ConfigPayload(
+            width = bb.int,
+            height = bb.int,
+            rotationDeg = bb.int,
+        )
     }
 
     fun readFrame(input: InputStream): Frame {

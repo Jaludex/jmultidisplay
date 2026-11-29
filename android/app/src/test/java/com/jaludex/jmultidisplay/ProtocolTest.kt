@@ -18,6 +18,15 @@ class ProtocolTest {
         0x00, 0x00, 0xea.toByte(), 0x60,
     )
 
+    // Vector compartido de CONFIG con host/protocol (Rust): 1728x1080, rot=90, pts=0
+    private val sharedConfigVector = byteArrayOf(
+        0x02, 0x00, 0x00, 0x00, 0x0c,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x06, 0xc0.toByte(),
+        0x00, 0x00, 0x04, 0x38,
+        0x00, 0x00, 0x00, 0x5a,
+    )
+
     @Test
     fun helloRoundtripMatchesSharedVector() {
         val out = ByteArrayOutputStream()
@@ -36,5 +45,14 @@ class ProtocolTest {
         assertEquals(FrameType.HELLO, frame.type)
         assertEquals(0x0102030405060708L, frame.ptsUs)
         assertArrayEquals(sharedHelloVector.copyOfRange(Protocol.HEADER_SIZE, sharedHelloVector.size), frame.payload)
+    }
+
+    @Test
+    fun configDecodeMatchesSharedVector() {
+        val frame = Protocol.readFrame(ByteArrayInputStream(sharedConfigVector))
+        assertEquals(FrameType.CONFIG, frame.type)
+        assertEquals(0L, frame.ptsUs)
+        val config = Protocol.decodeConfigPayload(frame.payload)
+        assertEquals(ConfigPayload(width = 1728, height = 1080, rotationDeg = 90), config)
     }
 }
