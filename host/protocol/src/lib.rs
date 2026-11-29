@@ -3,6 +3,7 @@ use std::fmt;
 pub const HEADER_SIZE: usize = 13;
 pub const HELLO_SIZE: usize = 16;
 pub const CONFIG_SIZE: usize = 12;
+pub const INPUT_SIZE: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -60,9 +61,39 @@ pub struct DisplayPlan {
     pub config: ConfigPayload,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum InputAction {
+    Down = 0,
+    Move = 1,
+    Up = 2,
+}
+
+impl TryFrom<u8> for InputAction {
+    type Error = ProtocolError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Down),
+            1 => Ok(Self::Move),
+            2 => Ok(Self::Up),
+            other => Err(ProtocolError::UnknownInputAction(other)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputPayload {
+    pub action: InputAction,
+    pub pointer_id: u8,
+    pub x_norm: u32,
+    pub y_norm: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolError {
     UnknownFrameType(u8),
+    UnknownInputAction(u8),
     InvalidLength { expected: usize, actual: usize },
 }
 
@@ -70,6 +101,7 @@ impl fmt::Display for ProtocolError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownFrameType(v) => write!(f, "unknown frame type: {v}"),
+            Self::UnknownInputAction(v) => write!(f, "unknown input action: {v}"),
             Self::InvalidLength { expected, actual } => {
                 write!(f, "invalid length: expected {expected}, got {actual}")
             }
@@ -156,6 +188,32 @@ impl ConfigPayload {
     }
 }
 
+impl InputPayload {
+    pub fn encode(self) -> [u8; INPUT_SIZE] {
+        let mut buf = [0u8; INPUT_SIZE];
+        buf[0] = self.action as u8;
+        buf[1] = self.pointer_id;
+        buf[2..6].copy_from_slice(&self.x_norm.to_be_bytes());
+        buf[6..10].copy_from_slice(&self.y_norm.to_be_bytes());
+        buf
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<Self, ProtocolError> {
+        if buf.len() != INPUT_SIZE {
+            return Err(ProtocolError::InvalidLength {
+                expected: INPUT_SIZE,
+                actual: buf.len(),
+            });
+        }
+        Ok(Self {
+            action: InputAction::try_from(buf[0])?,
+            pointer_id: buf[1],
+            x_norm: u32::from_be_bytes(buf[2..6].try_into().unwrap()),
+            y_norm: u32::from_be_bytes(buf[6..10].try_into().unwrap()),
+        })
+    }
+}
+
 fn fit_aligned(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     if w == 0 || h == 0 {
         return (max_w.min(1280), max_h.min(720));
@@ -210,6 +268,11 @@ mod tests {
         0x06, 0xc0, 0x00, 0x00, 0x04, 0x38, 0x00, 0x00, 0x00, 0x5a,
     ];
 
+    const TEST_VECTOR_INPUT: [u8; HEADER_SIZE + INPUT_SIZE] = [
+        0x04, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x00,
+    ];
+
     #[test]
     fn hello_roundtrip_matches_shared_vector() {
         let header = FrameHeader {
@@ -253,6 +316,29 @@ mod tests {
 
         assert_eq!(FrameHeader::decode(&TEST_VECTOR_CONFIG[..HEADER_SIZE]), Ok(header));
         assert_eq!(ConfigPayload::decode(&TEST_VECTOR_CONFIG[HEADER_SIZE..]), Ok(payload));
+    }
+
+    #[test]
+    fn input_roundtrip_matches_shared_vector() {
+        let header = FrameHeader {
+            frame_type: FrameType::Input,
+            payload_len: INPUT_SIZE as u32,
+            pts_us: 0,
+        };
+        let payload = InputPayload {
+            action: InputAction::Down,
+            pointer_id: 0,
+            x_norm: 32768,
+            y_norm: 16384,
+        };
+
+        let mut encoded = Vec::with_capacity(HEADER_SIZE + INPUT_SIZE);
+        encoded.extend_from_slice(&header.encode());
+        encoded.extend_from_slice(&payload.encode());
+        assert_eq!(encoded.as_slice(), &TEST_VECTOR_INPUT);
+
+        assert_eq!(FrameHeader::decode(&TEST_VECTOR_INPUT[..HEADER_SIZE]), Ok(header));
+        assert_eq!(InputPayload::decode(&TEST_VECTOR_INPUT[HEADER_SIZE..]), Ok(payload));
     }
 
     #[test]
