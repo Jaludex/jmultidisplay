@@ -4,7 +4,7 @@
 
 ### Ya presentes en el sistema base
 - `rustc` / `cargo`
-- `pipewire`, `gstreamer1`, `gstreamer1-plugin-pipewire`, `python3-gobject`
+- `pipewire`, `gstreamer1`, `gstreamer1-plugin-pipewire`, `krfb` (`krfb-virtualmonitor` para crear salidas virtuales en KDE Wayland), `python3-gobject`
 - `nvh264enc` (NVENC en RTX 4050) y `openh264enc` (respaldo por software)
 - Android SDK en `~/Android/Sdk` (`platform-tools/adb`, `build-tools/36.0.0`, `platforms/android-37.0`)
 
