@@ -23,4 +23,8 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.h
   - Decodificación H.264 por hardware con `MediaCodec` + `SurfaceView`, baja latencia (`KEY_LOW_LATENCY`, claves de fabricante Qualcomm y MediaTek `vdec-lowlatency`), soporte de orientación horizontal y vertical (`MediaFormat.KEY_ROTATION`), reconexión automática al rotar y medición de RTT vía `PING`/`PONG`.
   - Captura y envío no bloqueante de eventos multitáctiles (hasta 10 dedos, `DOWN`/`POINTER_DOWN`/`MOVE`/`POINTER_UP`/`UP`) normalizados al host mediante tramas `INPUT`.
 
+### Fixed
+- Deadlock en la interfaz Slint al pulsar **Detener transmisión** o **Salir** (el hilo UI mantenía el `Mutex` bloqueado mientras esperaba `join()` del hilo del servidor).
+- Desbloqueo inmediato del socket TCP (`shutdown`) antes de detener el pipeline GStreamer al cerrar una sesión.
+
 [Unreleased]: https://github.com/Jaludex/jmultidisplay/compare/main...HEAD
