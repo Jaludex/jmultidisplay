@@ -40,16 +40,26 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 
 ## F4. Interfaz gráfica del host (Slint)
 
-- [ ] Diseñar interfaz Slint: lista de dispositivos `adb`, selector de modo (`quality`/`balanced`/`performance`), resolución/escala/orientación (horizontal y vertical), bitrate, iniciar/detener.
-- [ ] Añadir icono en la bandeja del sistema (`tray-icon`).
+- [x] Diseñar interfaz Slint (`host/app/src/gui.rs`): lista y preparación automática de dispositivos `adb`, selector de modo (`quality`/`balanced`/`performance`), orientación (`auto`/`horizontal`/`vertical`), tipo de entrada (`táctil`/`puntero`), codificador, bitrate opcional, estado y telemetría (`fps | kbps`), iniciar/detener y ocultar en bandeja.
+- [x] Añadir icono en la bandeja del sistema (`ksni` StatusNotifierItem en Linux; `tray-icon` preparado para Windows) con mostrar/ocultar, iniciar/detener y salir.
 
 ## F5. Pulido y compatibilidad
 
+- [ ] Negociar límites reales del decodificador HW en `HELLO` (`max_codec_w`, `max_codec_h` vía `MediaCodecInfo.VideoCapabilities`) para aprovechar pantallas >1080p como el **POCO F4 GT** (`2400x1080` @ 120 Hz) sin afectar chips con tope `2048x1088` como la Fire HD 10 (`mt8183`).
+- [ ] Mantener vivo el monitor virtual durante desconexiones breves o rotaciones en caliente para que las ventanas abiertas en él no regresen al monitor principal al girar la tablet.
 - [ ] Rotación en caliente (horizontal ↔ vertical), reconexión automática, soporte multi-dispositivo.
 - [ ] Soporte HEVC (H.265) y selección automática de códec.
-- [ ] Soporte Linux X11 (`evdi` / `xrandr`) y portal `xdg-desktop-portal` para GNOME Wayland.
+- [ ] Soporte Linux X11 (`evdi` / `xrandr`), portal `xdg-desktop-portal` para GNOME Wayland y otros compositores Wayland (wlroots / Sway / Hyprland).
 - [ ] Pantallas de configuración y conexión con Jetpack Compose en Android.
 - [ ] Evaluar transporte USB sin depuración (AOA — Android Open Accessory).
+
+## Pruebas pendientes en otras GPUs y codificadores
+
+- [ ] Intel / AMD en Linux con VA-API (`vah264enc` / `vaapih264enc`, verificar parámetros de baja latencia y `glcolorconvert ! gldownload ! NV12`).
+- [ ] Intel QuickSync en Linux y Windows (`qsvh264enc`).
+- [ ] AMD AMF en Windows (`amfh264enc`).
+- [ ] Windows Media Foundation genérico (`mfh264enc`).
+- [ ] Ajuste de rendimiento y consumo de CPU del respaldo por software (`openh264enc`) con captura real de escritorio (actualmente verificado solo con `videotestsrc`).
 
 ## F6. Red local (WiFi)
 
@@ -59,6 +69,6 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 
 ## F7. Empaquetado y distribución
 
-- [ ] Linux: paquete RPM / Flatpak.
+- [ ] Linux: paquete RPM / Flatpak + incluir regla `udev` (`99-jmultidisplay-uinput.rules` con `TAG+="uaccess"`) para garantizar acceso a `/dev/uinput` sin `sudo` en cualquier distribución.
 - [ ] Windows: instalador MSI incluyendo el driver virtual firmado.
 - [ ] Android: APK firmado para distribución.
