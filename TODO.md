@@ -45,6 +45,9 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 
 ## F5. Pulido y compatibilidad
 
+- [ ] **Cursor visible y fluido en la pantalla virtual (Linux KDE):** `krfb-virtualmonitor` solicita `Screencasting::CursorMode::Metadata` (no dibuja el cursor en los frames y envía buffers vacíos solo de cursor). Soluciones a elegir: usar `xdg-desktop-portal` ScreenCast (`cursor_mode=2` Embedded + `persist_mode=2` con `restore_token`) o implementar `zkde_screencast_unstable_v1` directo con `CursorMode::Embedded` (requiere `.desktop` en `/usr/share/applications/`).
+- [ ] **Rediseño visual de interfaz para usuario final:** pulir el diseño y UX tanto del host (Slint: onboarding guiado, vista previa/organización de pantallas, tema moderno) como de la app Android (Jetpack Compose).
+- [ ] **Soporte multilenguaje (i18n):** internacionalizar textos del host (Slint / gettext o diccionarios) y de Android (`strings.xml`, Español / Inglés y más idiomas).
 - [ ] Negociar límites reales del decodificador HW en `HELLO` (`max_codec_w`, `max_codec_h` vía `MediaCodecInfo.VideoCapabilities`) para aprovechar pantallas >1080p como el **POCO F4 GT** (`2400x1080` @ 120 Hz) sin afectar chips con tope `2048x1088` como la Fire HD 10 (`mt8183`).
 - [ ] Mantener vivo el monitor virtual durante desconexiones breves o rotaciones en caliente para que las ventanas abiertas en él no regresen al monitor principal al girar la tablet.
 - [ ] Rotación en caliente (horizontal ↔ vertical), reconexión automática, soporte multi-dispositivo.

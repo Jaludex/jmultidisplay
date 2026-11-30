@@ -569,6 +569,8 @@ fn handle_client(
         }
     }
 
+    // Cierra el socket antes de bajar GStreamer para desbloquear cualquier write_all en new_sample.
+    let _ = reader.shutdown(std::net::Shutdown::Both);
     let _ = pipeline.set_state(gst::State::Null);
     Ok(())
 }

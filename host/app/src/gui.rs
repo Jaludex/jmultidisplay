@@ -295,14 +295,19 @@ impl ServerState {
     fn is_running(&self) -> bool {
         self.handle.is_some()
     }
+}
 
-    fn stop(&mut self) {
-        if let Some(flag) = self.stop_flag.take() {
-            flag.store(true, Ordering::SeqCst);
-        }
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
+/// Detiene el servidor liberando el Mutex antes de hacer join() para evitar deadlock con el hilo worker.
+fn stop_server(state: &Arc<Mutex<ServerState>>) {
+    let (flag, handle) = {
+        let mut st = state.lock().unwrap();
+        (st.stop_flag.take(), st.handle.take())
+    };
+    if let Some(flag) = flag {
+        flag.store(true, Ordering::SeqCst);
+    }
+    if let Some(h) = handle {
+        let _ = h.join();
     }
 }
 
@@ -335,9 +340,8 @@ fn build_cfg_from_ui(win: &MainWindow, base: &HostConfig) -> HostConfig {
 }
 
 fn toggle_server(win_weak: &slint::Weak<MainWindow>, state: &Arc<Mutex<ServerState>>) {
-    let mut st = state.lock().unwrap();
-    if st.is_running() {
-        st.stop();
+    if state.lock().unwrap().is_running() {
+        stop_server(state);
         if let Some(w) = win_weak.upgrade() {
             w.set_server_running(false);
             w.set_status_text("Detenido".into());
@@ -349,7 +353,8 @@ fn toggle_server(win_weak: &slint::Weak<MainWindow>, state: &Arc<Mutex<ServerSta
     let Some(w) = win_weak.upgrade() else {
         return;
     };
-    let cfg = build_cfg_from_ui(&w, &st.base_cfg);
+    let base_cfg = state.lock().unwrap().base_cfg.clone();
+    let cfg = build_cfg_from_ui(&w, &base_cfg);
     w.set_server_running(true);
     w.set_status_text("Preparando conexión USB...".into());
 
@@ -389,6 +394,7 @@ fn toggle_server(win_weak: &slint::Weak<MainWindow>, state: &Arc<Mutex<ServerSta
         }
     });
 
+    let mut st = state.lock().unwrap();
     st.stop_flag = Some(stop_flag);
     st.handle = Some(handle);
 }
@@ -450,7 +456,7 @@ fn spawn_linux_tray(
                 StandardItem {
                     label: "Salir".into(),
                     activate: Box::new(|tray: &mut Self| {
-                        tray.state.lock().unwrap().stop();
+                        stop_server(&tray.state);
                         let _ = slint::invoke_from_event_loop(|| {
                             let _ = slint::quit_event_loop();
                         });
@@ -529,7 +535,7 @@ fn spawn_windows_tray(
             let s = Arc::clone(&state);
             let _ = slint::invoke_from_event_loop(move || toggle_server(&w, &s));
         } else if ev.id == quit_id {
-            state.lock().unwrap().stop();
+            stop_server(&state);
             let _ = slint::invoke_from_event_loop(|| {
                 let _ = slint::quit_event_loop();
             });
@@ -585,7 +591,7 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
 
     let st_quit = Arc::clone(&state);
     win.on_quit_app(move || {
-        st_quit.lock().unwrap().stop();
+        stop_server(&st_quit);
         let _ = slint::quit_event_loop();
     });
 
@@ -604,7 +610,7 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
     let st_sig = Arc::clone(&state);
     timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
         if global_stop.load(Ordering::Relaxed) {
-            st_sig.lock().unwrap().stop();
+            stop_server(&st_sig);
             let _ = slint::quit_event_loop();
         }
     });
@@ -612,6 +618,40 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
     win.show().map_err(|e| format!("error mostrando ventana Slint: {e}"))?;
     slint::run_event_loop_until_quit()
         .map_err(|e| format!("error en bucle Slint: {e}"))?;
-    state.lock().unwrap().stop();
+    stop_server(&state);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn stop_server_does_not_deadlock_when_worker_locks_state_on_exit() {
+        let state = Arc::new(Mutex::new(ServerState {
+            base_cfg: HostConfig::default(),
+            stop_flag: None,
+            handle: None,
+        }));
+        let flag = Arc::new(AtomicBool::new(false));
+        let flag_w = Arc::clone(&flag);
+        let state_w = Arc::clone(&state);
+        let handle = thread::spawn(move || {
+            while !flag_w.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if let Ok(mut g) = state_w.lock() {
+                g.stop_flag = None;
+                g.handle = None;
+            }
+        });
+        {
+            let mut st = state.lock().unwrap();
+            st.stop_flag = Some(flag);
+            st.handle = Some(handle);
+        }
+        stop_server(&state);
+        assert!(!state.lock().unwrap().is_running());
+    }
 }
