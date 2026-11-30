@@ -11,6 +11,7 @@ mod platform_windows;
 use platform_windows as platform;
 
 mod gui;
+mod profiles;
 
 use std::env;
 use std::io::{ErrorKind, Read, Write};

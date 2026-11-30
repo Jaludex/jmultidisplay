@@ -8,6 +8,11 @@ use std::thread::{self, JoinHandle};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::platform::InputMode;
+use crate::profiles::{
+    DeviceProfile, ProfileStore, encoder_index_to_str, encoder_str_to_index, input_index_to_str,
+    input_str_to_index, mode_index_to_str, mode_str_to_index, orientation_index_to_str,
+    orientation_str_to_index,
+};
 use crate::{EncoderChoice, HostConfig, OrientationLock, PerfMode, StatusCallback, run_server};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -58,6 +63,9 @@ struct Strings {
     badge_running: &'static str,
     badge_stopped: &'static str,
     sec_usb: &'static str,
+    lbl_profile: &'static str,
+    profile_default: &'static str,
+    profile_saved: &'static str,
     btn_refresh: &'static str,
     btn_connect: &'static str,
     sec_config: &'static str,
@@ -96,6 +104,9 @@ fn tr(lang: Lang) -> &'static Strings {
             badge_running: "ACTIVO",
             badge_stopped: "DETENIDO",
             sec_usb: "Dispositivos USB (ADB)",
+            lbl_profile: "Perfil:",
+            profile_default: "Predeterminado (sin dispositivo)",
+            profile_saved: "guardado",
             btn_refresh: "Refrescar USB",
             btn_connect: "Conectar USB ahora",
             sec_config: "Configuración",
@@ -150,6 +161,9 @@ fn tr(lang: Lang) -> &'static Strings {
             badge_running: "ACTIVE",
             badge_stopped: "STOPPED",
             sec_usb: "USB Devices (ADB)",
+            lbl_profile: "Profile:",
+            profile_default: "Default (no device)",
+            profile_saved: "saved",
             btn_refresh: "Refresh USB",
             btn_connect: "Connect USB now",
             sec_config: "Configuration",
@@ -201,8 +215,8 @@ fn tr(lang: Lang) -> &'static Strings {
     }
 }
 
-fn str_model(items: &[&str]) -> ModelRc<SharedString> {
-    let vec: Vec<SharedString> = items.iter().map(|&s| SharedString::from(s)).collect();
+fn str_model<S: AsRef<str>>(items: &[S]) -> ModelRc<SharedString> {
+    let vec: Vec<SharedString> = items.iter().map(|s| SharedString::from(s.as_ref())).collect();
     ModelRc::new(VecModel::from(vec))
 }
 
@@ -213,13 +227,14 @@ slint::slint! {
     export component MainWindow inherits Window {
         title: root.t-window-title;
         preferred-width: 520px;
-        preferred-height: 560px;
+        preferred-height: 600px;
 
         in-out property <bool> server-running: false;
         in-out property <int> lang-index: 0;
         in-out property <string> usb-devices: "";
         in-out property <string> status-text: "";
         in-out property <string> telemetry-text: "0.0 fps | 0 kbps";
+        in-out property <int> device-index: 0;
         in-out property <int> mode-index: 0;
         in-out property <int> orientation-index: 0;
         in-out property <int> input-index: 0;
@@ -232,6 +247,7 @@ slint::slint! {
         in-out property <string> t-badge-running: "ACTIVE";
         in-out property <string> t-badge-stopped: "STOPPED";
         in-out property <string> t-sec-usb: "USB";
+        in-out property <string> t-lbl-profile: "Profile:";
         in-out property <string> t-btn-refresh: "Refresh";
         in-out property <string> t-btn-connect: "Connect";
         in-out property <string> t-sec-config: "Config";
@@ -247,12 +263,15 @@ slint::slint! {
         in-out property <string> t-btn-stop: "Stop";
         in-out property <string> t-btn-tray: "Hide";
         in-out property <string> t-btn-quit: "Quit";
+        in-out property <[string]> m-devices: [];
         in-out property <[string]> m-modes: [];
         in-out property <[string]> m-orientations: [];
         in-out property <[string]> m-inputs: [];
         in-out property <[string]> m-encoders: [];
 
         callback lang-changed(int);
+        callback device-changed(int);
+        callback config-changed();
         callback refresh-usb();
         callback prepare-usb();
         callback toggle-server();
@@ -311,6 +330,15 @@ slint::slint! {
                         wrap: word-wrap;
                     }
                     HorizontalBox {
+                        Text { text: root.t-lbl-profile; vertical-alignment: center; min-width: 115px; }
+                        ComboBox {
+                            model: root.m-devices;
+                            current-index <=> root.device-index;
+                            enabled: !root.server-running;
+                            selected => { root.device-changed(root.device-index); }
+                        }
+                    }
+                    HorizontalBox {
                         spacing: 8px;
                         Button {
                             text: root.t-btn-refresh;
@@ -334,6 +362,7 @@ slint::slint! {
                             model: root.m-modes;
                             current-index <=> root.mode-index;
                             enabled: !root.server-running;
+                            selected => { root.config-changed(); }
                         }
                     }
                     HorizontalBox {
@@ -342,6 +371,7 @@ slint::slint! {
                             model: root.m-orientations;
                             current-index <=> root.orientation-index;
                             enabled: !root.server-running;
+                            selected => { root.config-changed(); }
                         }
                     }
                     HorizontalBox {
@@ -350,6 +380,7 @@ slint::slint! {
                             model: root.m-inputs;
                             current-index <=> root.input-index;
                             enabled: !root.server-running;
+                            selected => { root.config-changed(); }
                         }
                     }
                     HorizontalBox {
@@ -358,6 +389,7 @@ slint::slint! {
                             model: root.m-encoders;
                             current-index <=> root.encoder-index;
                             enabled: !root.server-running;
+                            selected => { root.config-changed(); }
                         }
                     }
                     HorizontalBox {
@@ -366,6 +398,7 @@ slint::slint! {
                             text <=> root.bitrate-text;
                             placeholder-text: root.t-bitrate-placeholder;
                             enabled: !root.server-running;
+                            edited => { root.config-changed(); }
                         }
                     }
                 }
@@ -414,6 +447,7 @@ fn apply_lang(win: &MainWindow, lang: Lang) {
     win.set_t_badge_running(s.badge_running.into());
     win.set_t_badge_stopped(s.badge_stopped.into());
     win.set_t_sec_usb(s.sec_usb.into());
+    win.set_t_lbl_profile(s.lbl_profile.into());
     win.set_t_btn_refresh(s.btn_refresh.into());
     win.set_t_btn_connect(s.btn_connect.into());
     win.set_t_sec_config(s.sec_config.into());
@@ -527,12 +561,12 @@ fn list_adb_devices() -> Result<Vec<AdbDevice>, String> {
     Ok(devices)
 }
 
-fn format_adb_summary(lang: Lang) -> String {
+fn format_adb_summary(res: &Result<Vec<AdbDevice>, String>, lang: Lang) -> String {
     let s = tr(lang);
-    match list_adb_devices() {
+    match res {
         Ok(devs) if devs.is_empty() => s.no_usb.to_string(),
         Ok(devs) => devs
-            .into_iter()
+            .iter()
             .map(|d| {
                 if d.state == "device" {
                     format!("• {} ({}) — {}", d.model, d.serial, s.usb_ready)
@@ -542,17 +576,22 @@ fn format_adb_summary(lang: Lang) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        Err(e) => e,
+        Err(e) => e.clone(),
     }
 }
 
-fn prepare_usb_devices(port: u16, lang: Lang) -> String {
+fn prepare_usb_devices(port: u16, lang: Lang, target_serial: Option<&str>) -> String {
     let s = tr(lang);
     let devs = match list_adb_devices() {
         Ok(d) => d,
         Err(e) => return e,
     };
-    let ready: Vec<_> = devs.into_iter().filter(|d| d.state == "device").collect();
+    let mut ready: Vec<_> = devs.into_iter().filter(|d| d.state == "device").collect();
+    if let Some(sel) = target_serial.filter(|s| !s.is_empty()) {
+        if ready.iter().any(|d| d.serial == sel) {
+            ready.retain(|d| d.serial == sel);
+        }
+    }
     if ready.is_empty() {
         return s.no_auth_usb.to_string();
     }
@@ -588,9 +627,20 @@ fn prepare_usb_devices(port: u16, lang: Lang) -> String {
     notes.join(" | ")
 }
 
+#[derive(Clone, Debug)]
+struct DeviceEntry {
+    serial: String,
+    model: String,
+    connected: bool,
+    ready: bool,
+}
+
 struct ServerState {
     base_cfg: HostConfig,
     lang: Lang,
+    profiles: ProfileStore,
+    devices: Vec<DeviceEntry>,
+    selected_serial: Option<String>,
     stop_flag: Option<Arc<AtomicBool>>,
     handle: Option<JoinHandle<()>>,
 }
@@ -598,6 +648,130 @@ struct ServerState {
 impl ServerState {
     fn is_running(&self) -> bool {
         self.handle.is_some()
+    }
+}
+
+fn apply_profile_to_ui(win: &MainWindow, p: &DeviceProfile) {
+    win.set_mode_index(mode_str_to_index(&p.mode));
+    win.set_orientation_index(orientation_str_to_index(&p.orientation));
+    win.set_input_index(input_str_to_index(&p.input));
+    win.set_encoder_index(encoder_str_to_index(&p.encoder));
+    win.set_bitrate_text(p.bitrate.as_str().into());
+}
+
+fn profile_from_ui(win: &MainWindow, serial: &str, model: &str) -> DeviceProfile {
+    DeviceProfile {
+        serial: serial.to_string(),
+        model: model.to_string(),
+        mode: mode_index_to_str(win.get_mode_index()).to_string(),
+        orientation: orientation_index_to_str(win.get_orientation_index()).to_string(),
+        input: input_index_to_str(win.get_input_index()).to_string(),
+        encoder: encoder_index_to_str(win.get_encoder_index()).to_string(),
+        bitrate: win.get_bitrate_text().trim().to_string(),
+    }
+}
+
+fn save_current_device_profile(win: &MainWindow, state: &Arc<Mutex<ServerState>>) {
+    let mut st = state.lock().unwrap();
+    let Some(serial) = st.selected_serial.clone().filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let model = st
+        .devices
+        .iter()
+        .find(|d| d.serial == serial)
+        .map(|d| d.model.clone())
+        .unwrap_or_else(|| "Android".to_string());
+    let profile = profile_from_ui(win, &serial, &model);
+    st.profiles.upsert(profile);
+    st.profiles.save();
+}
+
+fn refresh_usb_and_profiles(win: &MainWindow, state: &Arc<Mutex<ServerState>>) {
+    let adb_res = list_adb_devices();
+    let connected = adb_res.as_ref().ok().cloned().unwrap_or_default();
+
+    let (lang, labels, chosen_idx, profile_to_apply) = {
+        let mut st = state.lock().unwrap();
+        let lang = st.lang;
+        let s = tr(lang);
+
+        let mut entries = vec![DeviceEntry {
+            serial: String::new(),
+            model: String::new(),
+            connected: false,
+            ready: false,
+        }];
+        let mut seen = std::collections::HashSet::new();
+        for d in &connected {
+            if seen.insert(d.serial.clone()) {
+                entries.push(DeviceEntry {
+                    serial: d.serial.clone(),
+                    model: d.model.clone(),
+                    connected: true,
+                    ready: d.state == "device",
+                });
+            }
+        }
+        for p in st.profiles.profiles.values() {
+            if seen.insert(p.serial.clone()) {
+                entries.push(DeviceEntry {
+                    serial: p.serial.clone(),
+                    model: p.model.clone(),
+                    connected: false,
+                    ready: false,
+                });
+            }
+        }
+
+        let prev_serial = st.selected_serial.clone();
+        let chosen_idx = prev_serial
+            .as_deref()
+            .filter(|sel| !sel.is_empty())
+            .and_then(|sel| entries.iter().position(|e| e.serial == sel))
+            .or_else(|| entries.iter().position(|e| e.connected && e.ready))
+            .or_else(|| entries.iter().position(|e| e.connected))
+            .unwrap_or(0);
+
+        let chosen_serial = (!entries[chosen_idx].serial.is_empty())
+            .then(|| entries[chosen_idx].serial.clone());
+        let apply_profile = if chosen_serial != prev_serial {
+            chosen_serial
+                .as_deref()
+                .and_then(|ser| st.profiles.get(ser))
+                .cloned()
+        } else {
+            None
+        };
+
+        let labels: Vec<String> = entries
+            .iter()
+            .map(|e| {
+                if e.serial.is_empty() {
+                    s.profile_default.to_string()
+                } else if e.connected {
+                    format!(
+                        "{} ({}) — {}",
+                        e.model,
+                        e.serial,
+                        if e.ready { s.usb_ready } else { s.usb_unauth }
+                    )
+                } else {
+                    format!("{} ({}) — {}", e.model, e.serial, s.profile_saved)
+                }
+            })
+            .collect();
+
+        st.devices = entries;
+        st.selected_serial = chosen_serial;
+        (lang, labels, chosen_idx, apply_profile)
+    };
+
+    win.set_usb_devices(format_adb_summary(&adb_res, lang).into());
+    win.set_m_devices(str_model(&labels));
+    win.set_device_index(chosen_idx as i32);
+    if let Some(p) = profile_to_apply {
+        apply_profile_to_ui(win, &p);
     }
 }
 
@@ -673,13 +847,17 @@ fn toggle_server(win_weak: &slint::Weak<MainWindow>, state: &Arc<Mutex<ServerSta
     let Some(w) = win_weak.upgrade() else {
         return;
     };
-    let base_cfg = state.lock().unwrap().base_cfg.clone();
+    save_current_device_profile(&w, state);
+    let (base_cfg, selected_serial) = {
+        let st = state.lock().unwrap();
+        (st.base_cfg.clone(), st.selected_serial.clone())
+    };
     let cfg = build_cfg_from_ui(&w, &base_cfg);
     w.set_server_running(true);
     w.set_status_text(s.preparing_usb.into());
 
-    let usb_note = prepare_usb_devices(cfg.port, lang);
-    w.set_usb_devices(format_adb_summary(lang).into());
+    let usb_note = prepare_usb_devices(cfg.port, lang, selected_serial.as_deref());
+    refresh_usb_and_profiles(&w, state);
     w.set_status_text(usb_note.into());
 
     let stop_flag = Arc::new(AtomicBool::new(false));
@@ -882,15 +1060,18 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
     let win = MainWindow::new().map_err(|e| format!("no se pudo crear ventana Slint: {e}"))?;
     let initial_lang = Lang::detect();
     apply_lang(&win, initial_lang);
-    win.set_usb_devices(format_adb_summary(initial_lang).into());
     let tray_visible = Arc::new(AtomicBool::new(true));
 
     let state = Arc::new(Mutex::new(ServerState {
         base_cfg: base_cfg.clone(),
         lang: initial_lang,
+        profiles: ProfileStore::load(),
+        devices: Vec::new(),
+        selected_serial: None,
         stop_flag: None,
         handle: None,
     }));
+    refresh_usb_and_profiles(&win, &state);
 
     let w_lang = win.as_weak();
     let st_lang = Arc::clone(&state);
@@ -901,16 +1082,40 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
         }
         if let Some(w) = w_lang.upgrade() {
             apply_lang(&w, lang);
-            w.set_usb_devices(format_adb_summary(lang).into());
+            refresh_usb_and_profiles(&w, &st_lang);
+        }
+    });
+
+    let w_dev = win.as_weak();
+    let st_dev = Arc::clone(&state);
+    win.on_device_changed(move |idx| {
+        let profile = {
+            let mut st = st_dev.lock().unwrap();
+            let chosen = usize::try_from(idx)
+                .ok()
+                .and_then(|i| st.devices.get(i))
+                .and_then(|e| (!e.serial.is_empty()).then(|| e.serial.clone()));
+            st.selected_serial = chosen.clone();
+            chosen.as_deref().and_then(|ser| st.profiles.get(ser)).cloned()
+        };
+        if let (Some(w), Some(p)) = (w_dev.upgrade(), profile) {
+            apply_profile_to_ui(&w, &p);
+        }
+    });
+
+    let w_cfg = win.as_weak();
+    let st_cfg = Arc::clone(&state);
+    win.on_config_changed(move || {
+        if let Some(w) = w_cfg.upgrade() {
+            save_current_device_profile(&w, &st_cfg);
         }
     });
 
     let w_ref = win.as_weak();
     let st_ref = Arc::clone(&state);
     win.on_refresh_usb(move || {
-        let lang = st_ref.lock().map(|s| s.lang).unwrap_or(Lang::Es);
         if let Some(w) = w_ref.upgrade() {
-            w.set_usb_devices(format_adb_summary(lang).into());
+            refresh_usb_and_profiles(&w, &st_ref);
         }
     });
 
@@ -918,10 +1123,13 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
     let st_prep = Arc::clone(&state);
     let port = base_cfg.port;
     win.on_prepare_usb(move || {
-        let lang = st_prep.lock().map(|s| s.lang).unwrap_or(Lang::Es);
+        let (lang, sel) = {
+            let st = st_prep.lock().unwrap();
+            (st.lang, st.selected_serial.clone())
+        };
         if let Some(w) = w_prep.upgrade() {
-            let note = prepare_usb_devices(port, lang);
-            w.set_usb_devices(format_adb_summary(lang).into());
+            let note = prepare_usb_devices(port, lang, sel.as_deref());
+            refresh_usb_and_profiles(&w, &st_prep);
             w.set_status_text(note.into());
         }
     });
@@ -989,6 +1197,9 @@ mod tests {
         let state = Arc::new(Mutex::new(ServerState {
             base_cfg: HostConfig::default(),
             lang: Lang::Es,
+            profiles: ProfileStore::default(),
+            devices: Vec::new(),
+            selected_serial: None,
             stop_flag: None,
             handle: None,
         }));
