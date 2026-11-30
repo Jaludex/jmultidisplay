@@ -9,11 +9,15 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::platform::InputMode;
 use crate::profiles::{
-    DeviceProfile, ProfileStore, encoder_index_to_str, encoder_str_to_index, input_index_to_str,
-    input_str_to_index, mode_index_to_str, mode_str_to_index, orientation_index_to_str,
-    orientation_str_to_index,
+    DeviceProfile, ProfileStore, codec_index_to_str, codec_str_to_index, encoder_index_to_str,
+    encoder_str_to_index, input_index_to_str, input_str_to_index, mode_index_to_str,
+    mode_str_to_index, orientation_index_to_str, orientation_str_to_index, position_index_to_str,
+    position_str_to_index,
 };
-use crate::{EncoderChoice, HostConfig, OrientationLock, PerfMode, StatusCallback, run_server};
+use crate::{
+    CodecChoice, DisplayPosition, EncoderChoice, HostConfig, OrientationLock, PerfMode,
+    StatusCallback, run_server,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Lang {
@@ -63,6 +67,9 @@ struct Strings {
     badge_running: &'static str,
     badge_stopped: &'static str,
     sec_usb: &'static str,
+    onboarding_title: &'static str,
+    onboarding_steps: &'static str,
+    onboarding_dismiss: &'static str,
     lbl_profile: &'static str,
     profile_default: &'static str,
     profile_saved: &'static str,
@@ -71,8 +78,15 @@ struct Strings {
     sec_config: &'static str,
     lbl_mode: &'static str,
     lbl_orientation: &'static str,
+    lbl_position: &'static str,
+    pos_pc: &'static str,
+    pos_right: &'static str,
+    pos_left: &'static str,
+    pos_top: &'static str,
+    pos_bottom: &'static str,
     lbl_input: &'static str,
     lbl_encoder: &'static str,
+    lbl_codec: &'static str,
     lbl_bitrate: &'static str,
     bitrate_placeholder: &'static str,
     sec_status: &'static str,
@@ -94,6 +108,7 @@ struct Strings {
     orientations: [&'static str; 3],
     inputs: [&'static str; 2],
     encoders: [&'static str; 7],
+    codecs: [&'static str; 3],
 }
 
 fn tr(lang: Lang) -> &'static Strings {
@@ -104,6 +119,9 @@ fn tr(lang: Lang) -> &'static Strings {
             badge_running: "ACTIVO",
             badge_stopped: "DETENIDO",
             sec_usb: "Dispositivos USB (ADB)",
+            onboarding_title: "Inicio rápido",
+            onboarding_steps: "1. Activa Depuración USB en tu Android · 2. Conéctalo por cable USB y acepta el aviso · 3. Pulsa Iniciar transmisión",
+            onboarding_dismiss: "Ocultar guía",
             lbl_profile: "Perfil:",
             profile_default: "Predeterminado (sin dispositivo)",
             profile_saved: "guardado",
@@ -112,8 +130,15 @@ fn tr(lang: Lang) -> &'static Strings {
             sec_config: "Configuración",
             lbl_mode: "Modo:",
             lbl_orientation: "Orientación:",
+            lbl_position: "Posición:",
+            pos_pc: "PC Principal",
+            pos_right: "Derecha",
+            pos_left: "Izquierda",
+            pos_top: "Arriba",
+            pos_bottom: "Abajo",
             lbl_input: "Entrada táctil:",
             lbl_encoder: "Codificador:",
+            lbl_codec: "Códec:",
             lbl_bitrate: "Bitrate (kbps):",
             bitrate_placeholder: "Automático según modo",
             sec_status: "Estado y telemetría",
@@ -154,6 +179,11 @@ fn tr(lang: Lang) -> &'static Strings {
                 "Media Foundation (Windows)",
                 "OpenH264 (CPU)",
             ],
+            codecs: [
+                "Automático (HEVC / H.264)",
+                "H.264 (AVC)",
+                "HEVC (H.265)",
+            ],
         },
         Lang::En => &Strings {
             window_title: "jmultidisplay — USB Secondary Display",
@@ -161,6 +191,9 @@ fn tr(lang: Lang) -> &'static Strings {
             badge_running: "ACTIVE",
             badge_stopped: "STOPPED",
             sec_usb: "USB Devices (ADB)",
+            onboarding_title: "Quick start",
+            onboarding_steps: "1. Enable USB Debugging on Android · 2. Plug in USB cable and accept prompt · 3. Click Start streaming",
+            onboarding_dismiss: "Dismiss",
             lbl_profile: "Profile:",
             profile_default: "Default (no device)",
             profile_saved: "saved",
@@ -169,8 +202,15 @@ fn tr(lang: Lang) -> &'static Strings {
             sec_config: "Configuration",
             lbl_mode: "Mode:",
             lbl_orientation: "Orientation:",
+            lbl_position: "Position:",
+            pos_pc: "Main PC",
+            pos_right: "Right",
+            pos_left: "Left",
+            pos_top: "Top",
+            pos_bottom: "Bottom",
             lbl_input: "Touch input:",
             lbl_encoder: "Encoder:",
+            lbl_codec: "Codec:",
             lbl_bitrate: "Bitrate (kbps):",
             bitrate_placeholder: "Auto by mode",
             sec_status: "Status & telemetry",
@@ -211,6 +251,11 @@ fn tr(lang: Lang) -> &'static Strings {
                 "Media Foundation (Windows)",
                 "OpenH264 (CPU)",
             ],
+            codecs: [
+                "Auto (HEVC / H.264)",
+                "H.264 (AVC)",
+                "HEVC (H.265)",
+            ],
         },
     }
 }
@@ -226,10 +271,11 @@ slint::slint! {
 
     export component MainWindow inherits Window {
         title: root.t-window-title;
-        preferred-width: 520px;
-        preferred-height: 600px;
+        preferred-width: 560px;
+        preferred-height: 700px;
 
         in-out property <bool> server-running: false;
+        in-out property <bool> onboarding-visible: false;
         in-out property <int> lang-index: 0;
         in-out property <string> usb-devices: "";
         in-out property <string> status-text: "";
@@ -237,8 +283,10 @@ slint::slint! {
         in-out property <int> device-index: 0;
         in-out property <int> mode-index: 0;
         in-out property <int> orientation-index: 0;
+        in-out property <int> position-index: 0;
         in-out property <int> input-index: 0;
         in-out property <int> encoder-index: 0;
+        in-out property <int> codec-index: 0;
         in-out property <string> bitrate-text: "";
 
         // Traducciones dinámicas
@@ -246,6 +294,9 @@ slint::slint! {
         in-out property <string> t-subtitle: "";
         in-out property <string> t-badge-running: "ACTIVE";
         in-out property <string> t-badge-stopped: "STOPPED";
+        in-out property <string> t-onboarding-title: "Quick start";
+        in-out property <string> t-onboarding-steps: "";
+        in-out property <string> t-onboarding-dismiss: "Dismiss";
         in-out property <string> t-sec-usb: "USB";
         in-out property <string> t-lbl-profile: "Profile:";
         in-out property <string> t-btn-refresh: "Refresh";
@@ -253,8 +304,15 @@ slint::slint! {
         in-out property <string> t-sec-config: "Config";
         in-out property <string> t-lbl-mode: "Mode:";
         in-out property <string> t-lbl-orientation: "Orientation:";
+        in-out property <string> t-lbl-position: "Position:";
+        in-out property <string> t-pos-pc: "Main PC";
+        in-out property <string> t-pos-right: "Right";
+        in-out property <string> t-pos-left: "Left";
+        in-out property <string> t-pos-top: "Top";
+        in-out property <string> t-pos-bottom: "Bottom";
         in-out property <string> t-lbl-input: "Input:";
         in-out property <string> t-lbl-encoder: "Encoder:";
+        in-out property <string> t-lbl-codec: "Codec:";
         in-out property <string> t-lbl-bitrate: "Bitrate:";
         in-out property <string> t-bitrate-placeholder: "";
         in-out property <string> t-sec-status: "Status";
@@ -268,10 +326,12 @@ slint::slint! {
         in-out property <[string]> m-orientations: [];
         in-out property <[string]> m-inputs: [];
         in-out property <[string]> m-encoders: [];
+        in-out property <[string]> m-codecs: [];
 
         callback lang-changed(int);
         callback device-changed(int);
         callback config-changed();
+        callback dismiss-onboarding();
         callback refresh-usb();
         callback prepare-usb();
         callback toggle-server();
@@ -280,7 +340,7 @@ slint::slint! {
 
         VerticalBox {
             padding: 16px;
-            spacing: 12px;
+            spacing: 10px;
 
             // Cabecera con insignia de estado y selector de idioma
             HorizontalBox {
@@ -318,6 +378,37 @@ slint::slint! {
                     current-index <=> root.lang-index;
                     width: 66px;
                     selected => { root.lang-changed(root.lang-index); }
+                }
+            }
+
+            if root.onboarding-visible : Rectangle {
+                border-radius: 8px;
+                background: #eff6ff;
+                border-width: 1px;
+                border-color: #93c5fd;
+                HorizontalBox {
+                    padding: 10px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: root.t-onboarding-title;
+                            color: #1e3a8a;
+                            font-weight: 700;
+                            font-size: 12px;
+                        }
+                        Text {
+                            text: root.t-onboarding-steps;
+                            color: #1e40af;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Button {
+                        text: root.t-onboarding-dismiss;
+                        clicked => { root.dismiss-onboarding(); }
+                    }
                 }
             }
 
@@ -393,12 +484,125 @@ slint::slint! {
                         }
                     }
                     HorizontalBox {
+                        Text { text: root.t-lbl-codec; vertical-alignment: center; min-width: 115px; }
+                        ComboBox {
+                            model: root.m-codecs;
+                            current-index <=> root.codec-index;
+                            enabled: !root.server-running;
+                            selected => { root.config-changed(); }
+                        }
+                    }
+                    HorizontalBox {
                         Text { text: root.t-lbl-bitrate; vertical-alignment: center; min-width: 115px; }
                         LineEdit {
                             text <=> root.bitrate-text;
                             placeholder-text: root.t-bitrate-placeholder;
                             enabled: !root.server-running;
                             edited => { root.config-changed(); }
+                        }
+                    }
+                    // Vista previa interactiva de organización de pantallas (posiciones: 0=Der, 1=Izq, 2=Arr, 3=Abajo)
+                    HorizontalBox {
+                        Text { text: root.t-lbl-position; vertical-alignment: center; min-width: 115px; }
+                        VerticalLayout {
+                            spacing: 4px;
+                            alignment: center;
+                            HorizontalBox {
+                                alignment: center;
+                                Rectangle {
+                                    width: 78px;
+                                    height: 22px;
+                                    border-radius: 4px;
+                                    background: root.position-index == 2 ? rgb(37, 99, 235) : #e2e8f0;
+                                    Text {
+                                        text: root.t-pos-top;
+                                        color: root.position-index == 2 ? #ffffff : #334155;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        enabled: !root.server-running;
+                                        clicked => { root.position-index = 2; root.config-changed(); }
+                                    }
+                                }
+                            }
+                            HorizontalBox {
+                                spacing: 4px;
+                                alignment: center;
+                                Rectangle {
+                                    width: 72px;
+                                    height: 36px;
+                                    border-radius: 4px;
+                                    background: root.position-index == 1 ? rgb(37, 99, 235) : #e2e8f0;
+                                    Text {
+                                        text: root.t-pos-left;
+                                        color: root.position-index == 1 ? #ffffff : #334155;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        enabled: !root.server-running;
+                                        clicked => { root.position-index = 1; root.config-changed(); }
+                                    }
+                                }
+                                Rectangle {
+                                    width: 94px;
+                                    height: 36px;
+                                    border-radius: 4px;
+                                    background: #1e293b;
+                                    Text {
+                                        text: root.t-pos-pc;
+                                        color: #f8fafc;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Rectangle {
+                                    width: 72px;
+                                    height: 36px;
+                                    border-radius: 4px;
+                                    background: root.position-index == 0 ? rgb(37, 99, 235) : #e2e8f0;
+                                    Text {
+                                        text: root.t-pos-right;
+                                        color: root.position-index == 0 ? #ffffff : #334155;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        enabled: !root.server-running;
+                                        clicked => { root.position-index = 0; root.config-changed(); }
+                                    }
+                                }
+                            }
+                            HorizontalBox {
+                                alignment: center;
+                                Rectangle {
+                                    width: 78px;
+                                    height: 22px;
+                                    border-radius: 4px;
+                                    background: root.position-index == 3 ? rgb(37, 99, 235) : #e2e8f0;
+                                    Text {
+                                        text: root.t-pos-bottom;
+                                        color: root.position-index == 3 ? #ffffff : #334155;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        enabled: !root.server-running;
+                                        clicked => { root.position-index = 3; root.config-changed(); }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -446,6 +650,9 @@ fn apply_lang(win: &MainWindow, lang: Lang) {
     win.set_t_subtitle(s.subtitle.into());
     win.set_t_badge_running(s.badge_running.into());
     win.set_t_badge_stopped(s.badge_stopped.into());
+    win.set_t_onboarding_title(s.onboarding_title.into());
+    win.set_t_onboarding_steps(s.onboarding_steps.into());
+    win.set_t_onboarding_dismiss(s.onboarding_dismiss.into());
     win.set_t_sec_usb(s.sec_usb.into());
     win.set_t_lbl_profile(s.lbl_profile.into());
     win.set_t_btn_refresh(s.btn_refresh.into());
@@ -453,8 +660,15 @@ fn apply_lang(win: &MainWindow, lang: Lang) {
     win.set_t_sec_config(s.sec_config.into());
     win.set_t_lbl_mode(s.lbl_mode.into());
     win.set_t_lbl_orientation(s.lbl_orientation.into());
+    win.set_t_lbl_position(s.lbl_position.into());
+    win.set_t_pos_pc(s.pos_pc.into());
+    win.set_t_pos_right(s.pos_right.into());
+    win.set_t_pos_left(s.pos_left.into());
+    win.set_t_pos_top(s.pos_top.into());
+    win.set_t_pos_bottom(s.pos_bottom.into());
     win.set_t_lbl_input(s.lbl_input.into());
     win.set_t_lbl_encoder(s.lbl_encoder.into());
+    win.set_t_lbl_codec(s.lbl_codec.into());
     win.set_t_lbl_bitrate(s.lbl_bitrate.into());
     win.set_t_bitrate_placeholder(s.bitrate_placeholder.into());
     win.set_t_sec_status(s.sec_status.into());
@@ -467,6 +681,7 @@ fn apply_lang(win: &MainWindow, lang: Lang) {
     win.set_m_orientations(str_model(&s.orientations));
     win.set_m_inputs(str_model(&s.inputs));
     win.set_m_encoders(str_model(&s.encoders));
+    win.set_m_codecs(str_model(&s.codecs));
     if !win.get_server_running() {
         win.set_status_text(s.stopped.into());
     }
@@ -641,6 +856,7 @@ struct ServerState {
     profiles: ProfileStore,
     devices: Vec<DeviceEntry>,
     selected_serial: Option<String>,
+    onboarding_dismissed: bool,
     stop_flag: Option<Arc<AtomicBool>>,
     handle: Option<JoinHandle<()>>,
 }
@@ -654,8 +870,10 @@ impl ServerState {
 fn apply_profile_to_ui(win: &MainWindow, p: &DeviceProfile) {
     win.set_mode_index(mode_str_to_index(&p.mode));
     win.set_orientation_index(orientation_str_to_index(&p.orientation));
+    win.set_position_index(position_str_to_index(&p.position));
     win.set_input_index(input_str_to_index(&p.input));
     win.set_encoder_index(encoder_str_to_index(&p.encoder));
+    win.set_codec_index(codec_str_to_index(&p.codec));
     win.set_bitrate_text(p.bitrate.as_str().into());
 }
 
@@ -668,6 +886,8 @@ fn profile_from_ui(win: &MainWindow, serial: &str, model: &str) -> DeviceProfile
         input: input_index_to_str(win.get_input_index()).to_string(),
         encoder: encoder_index_to_str(win.get_encoder_index()).to_string(),
         bitrate: win.get_bitrate_text().trim().to_string(),
+        position: position_index_to_str(win.get_position_index()).to_string(),
+        codec: codec_index_to_str(win.get_codec_index()).to_string(),
     }
 }
 
@@ -691,7 +911,7 @@ fn refresh_usb_and_profiles(win: &MainWindow, state: &Arc<Mutex<ServerState>>) {
     let adb_res = list_adb_devices();
     let connected = adb_res.as_ref().ok().cloned().unwrap_or_default();
 
-    let (lang, labels, chosen_idx, profile_to_apply) = {
+    let (lang, labels, chosen_idx, profile_to_apply, show_onboarding) = {
         let mut st = state.lock().unwrap();
         let lang = st.lang;
         let s = tr(lang);
@@ -762,11 +982,13 @@ fn refresh_usb_and_profiles(win: &MainWindow, state: &Arc<Mutex<ServerState>>) {
             })
             .collect();
 
+        let show_onboarding = !st.onboarding_dismissed && connected.is_empty();
         st.devices = entries;
         st.selected_serial = chosen_serial;
-        (lang, labels, chosen_idx, apply_profile)
+        (lang, labels, chosen_idx, apply_profile, show_onboarding)
     };
 
+    win.set_onboarding_visible(show_onboarding);
     win.set_usb_devices(format_adb_summary(&adb_res, lang).into());
     win.set_m_devices(str_model(&labels));
     win.set_device_index(chosen_idx as i32);
@@ -813,11 +1035,22 @@ fn build_cfg_from_ui(win: &MainWindow, base: &HostConfig) -> HostConfig {
         2 => OrientationLock::Portrait,
         _ => OrientationLock::Auto,
     };
+    cfg.position = match win.get_position_index() {
+        1 => DisplayPosition::Left,
+        2 => DisplayPosition::Top,
+        3 => DisplayPosition::Bottom,
+        _ => DisplayPosition::Right,
+    };
     cfg.input_mode = match win.get_input_index() {
         1 => InputMode::Pointer,
         _ => InputMode::Touch,
     };
     cfg.encoder = encoder_from_index(win.get_encoder_index());
+    cfg.codec = match win.get_codec_index() {
+        1 => CodecChoice::H264,
+        2 => CodecChoice::Hevc,
+        _ => CodecChoice::Auto,
+    };
     let br = win.get_bitrate_text();
     cfg.bitrate_override = br
         .trim()
@@ -848,15 +1081,12 @@ fn toggle_server(win_weak: &slint::Weak<MainWindow>, state: &Arc<Mutex<ServerSta
         return;
     };
     save_current_device_profile(&w, state);
-    let (base_cfg, selected_serial) = {
-        let st = state.lock().unwrap();
-        (st.base_cfg.clone(), st.selected_serial.clone())
-    };
+    let base_cfg = state.lock().unwrap().base_cfg.clone();
     let cfg = build_cfg_from_ui(&w, &base_cfg);
     w.set_server_running(true);
     w.set_status_text(s.preparing_usb.into());
 
-    let usb_note = prepare_usb_devices(cfg.port, lang, selected_serial.as_deref());
+    let usb_note = prepare_usb_devices(cfg.port, lang, None);
     refresh_usb_and_profiles(&w, state);
     w.set_status_text(usb_note.into());
 
@@ -1068,10 +1298,22 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
         profiles: ProfileStore::load(),
         devices: Vec::new(),
         selected_serial: None,
+        onboarding_dismissed: false,
         stop_flag: None,
         handle: None,
     }));
     refresh_usb_and_profiles(&win, &state);
+
+    let w_onb = win.as_weak();
+    let st_onb = Arc::clone(&state);
+    win.on_dismiss_onboarding(move || {
+        if let Ok(mut g) = st_onb.lock() {
+            g.onboarding_dismissed = true;
+        }
+        if let Some(w) = w_onb.upgrade() {
+            w.set_onboarding_visible(false);
+        }
+    });
 
     let w_lang = win.as_weak();
     let st_lang = Arc::clone(&state);
@@ -1123,12 +1365,9 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
     let st_prep = Arc::clone(&state);
     let port = base_cfg.port;
     win.on_prepare_usb(move || {
-        let (lang, sel) = {
-            let st = st_prep.lock().unwrap();
-            (st.lang, st.selected_serial.clone())
-        };
+        let lang = st_prep.lock().map(|s| s.lang).unwrap_or(Lang::Es);
         if let Some(w) = w_prep.upgrade() {
-            let note = prepare_usb_devices(port, lang, sel.as_deref());
+            let note = prepare_usb_devices(port, lang, None);
             refresh_usb_and_profiles(&w, &st_prep);
             w.set_status_text(note.into());
         }
@@ -1200,6 +1439,7 @@ mod tests {
             profiles: ProfileStore::default(),
             devices: Vec::new(),
             selected_serial: None,
+            onboarding_dismissed: false,
             stop_flag: None,
             handle: None,
         }));

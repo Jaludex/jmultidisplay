@@ -22,10 +22,16 @@ data class Frame(
     val payload: ByteArray,
 )
 
+object VideoCodec {
+    const val H264 = 0
+    const val HEVC = 1
+}
+
 data class ConfigPayload(
     val width: Int,
     val height: Int,
     val rotationDeg: Int,
+    val codec: Int = VideoCodec.H264,
 )
 
 object InputAction {
@@ -38,8 +44,12 @@ object Protocol {
     const val HEADER_SIZE = 13
     const val HELLO_SIZE = 16
     const val HELLO_EXT_SIZE = 24
+    const val HELLO_V2_SIZE = 28
     const val CONFIG_SIZE = 12
+    const val CONFIG_V2_SIZE = 16
     const val INPUT_SIZE = 10
+    const val CODEC_FLAG_H264 = 1
+    const val CODEC_FLAG_HEVC = 2
     private const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
 
     fun encodeFrame(type: Byte, ptsUs: Long, payload: ByteArray): ByteArray {
@@ -58,16 +68,25 @@ object Protocol {
         refreshMhz: Int,
         maxCodecW: Int = 0,
         maxCodecH: Int = 0,
+        codecFlags: Int = 0,
     ): ByteArray {
-        val ext = maxCodecW > 0 && maxCodecH > 0
-        val size = if (ext) HELLO_EXT_SIZE else HELLO_SIZE
+        val v2 = codecFlags != 0
+        val ext = !v2 && maxCodecW > 0 && maxCodecH > 0
+        val size = when {
+            v2 -> HELLO_V2_SIZE
+            ext -> HELLO_EXT_SIZE
+            else -> HELLO_SIZE
+        }
         val bb = ByteBuffer.allocate(size).order(ByteOrder.BIG_ENDIAN)
             .putInt(width)
             .putInt(height)
             .putInt(dpi)
             .putInt(refreshMhz)
-        if (ext) {
+        if (v2 || ext) {
             bb.putInt(maxCodecW).putInt(maxCodecH)
+        }
+        if (v2) {
+            bb.putInt(codecFlags)
         }
         return bb.array()
     }
@@ -81,8 +100,9 @@ object Protocol {
         ptsUs: Long = 0L,
         maxCodecW: Int = 0,
         maxCodecH: Int = 0,
+        codecFlags: Int = 0,
     ) {
-        val payload = encodeHelloPayload(width, height, dpi, refreshMhz, maxCodecW, maxCodecH)
+        val payload = encodeHelloPayload(width, height, dpi, refreshMhz, maxCodecW, maxCodecH, codecFlags)
         val frame = encodeFrame(FrameType.HELLO, ptsUs, payload)
         out.write(frame)
         out.flush()
@@ -110,14 +130,22 @@ object Protocol {
     }
 
     fun decodeConfigPayload(payload: ByteArray): ConfigPayload {
-        if (payload.size != CONFIG_SIZE) {
+        if (payload.size != CONFIG_SIZE && payload.size != CONFIG_V2_SIZE) {
             throw IOException("Invalid CONFIG payload length: ${payload.size}")
         }
         val bb = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val width = bb.int
+        val height = bb.int
+        val rotationDeg = bb.int
+        val codec = if (payload.size == CONFIG_V2_SIZE) bb.int else VideoCodec.H264
+        if (codec != VideoCodec.H264 && codec != VideoCodec.HEVC) {
+            throw IOException("Unknown video codec: $codec")
+        }
         return ConfigPayload(
-            width = bb.int,
-            height = bb.int,
-            rotationDeg = bb.int,
+            width = width,
+            height = height,
+            rotationDeg = rotationDeg,
+            codec = codec,
         )
     }
 

@@ -9,6 +9,8 @@ const MODES: &[&str] = &["quality", "balanced", "performance"];
 const ORIENTATIONS: &[&str] = &["auto", "landscape", "portrait"];
 const INPUTS: &[&str] = &["touch", "pointer"];
 const ENCODERS: &[&str] = &["auto", "nvenc", "vaapi", "qsv", "amf", "mf", "openh264"];
+const POSITIONS: &[&str] = &["right", "left", "top", "bottom"];
+const CODECS: &[&str] = &["auto", "h264", "hevc"];
 
 fn index_to_key(table: &[&'static str], idx: i32) -> &'static str {
     usize::try_from(idx)
@@ -57,6 +59,22 @@ pub fn encoder_str_to_index(s: &str) -> i32 {
     key_to_index(ENCODERS, s)
 }
 
+pub fn position_index_to_str(idx: i32) -> &'static str {
+    index_to_key(POSITIONS, idx)
+}
+
+pub fn position_str_to_index(s: &str) -> i32 {
+    key_to_index(POSITIONS, s)
+}
+
+pub fn codec_index_to_str(idx: i32) -> &'static str {
+    index_to_key(CODECS, idx)
+}
+
+pub fn codec_str_to_index(s: &str) -> i32 {
+    key_to_index(CODECS, s)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceProfile {
     pub serial: String,
@@ -67,6 +85,10 @@ pub struct DeviceProfile {
     pub encoder: String,
     #[serde(default)]
     pub bitrate: String,
+    #[serde(default)]
+    pub position: String,
+    #[serde(default)]
+    pub codec: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,20 +175,24 @@ mod tests {
         store.upsert(DeviceProfile {
             serial: "G0011J061032072C".to_string(),
             model: "KFMAWI".to_string(),
-            mode: mode_index_to_str(2).to_string(),        // performance
+            mode: mode_index_to_str(2).to_string(),               // performance
             orientation: orientation_index_to_str(1).to_string(), // landscape
-            input: input_index_to_str(0).to_string(),      // touch
-            encoder: encoder_index_to_str(1).to_string(),  // nvenc
+            input: input_index_to_str(0).to_string(),             // touch
+            encoder: encoder_index_to_str(1).to_string(),         // nvenc
             bitrate: "8000".to_string(),
+            position: position_index_to_str(1).to_string(),       // left
+            codec: codec_index_to_str(2).to_string(),             // hevc
         });
         store.upsert(DeviceProfile {
             serial: "c2a55d71".to_string(),
             model: "21121210G".to_string(),
-            mode: mode_index_to_str(0).to_string(),        // quality
+            mode: mode_index_to_str(0).to_string(),               // quality
             orientation: orientation_index_to_str(2).to_string(), // portrait
-            input: input_index_to_str(1).to_string(),      // pointer
-            encoder: encoder_index_to_str(5).to_string(),  // mf
+            input: input_index_to_str(1).to_string(),             // pointer
+            encoder: encoder_index_to_str(5).to_string(),         // mf
             bitrate: String::new(),
+            position: position_index_to_str(3).to_string(),       // bottom
+            codec: codec_index_to_str(0).to_string(),             // auto
         });
 
         store.save_to(&path).expect("save_to");
@@ -178,6 +204,8 @@ mod tests {
         assert_eq!(input_str_to_index(&fire.input), 0);
         assert_eq!(encoder_str_to_index(&fire.encoder), 1);
         assert_eq!(fire.bitrate, "8000");
+        assert_eq!(position_str_to_index(&fire.position), 1);
+        assert_eq!(codec_str_to_index(&fire.codec), 2);
 
         let poco = loaded.get("c2a55d71").expect("poco profile");
         assert_eq!(mode_str_to_index(&poco.mode), 0);
@@ -185,6 +213,8 @@ mod tests {
         assert_eq!(input_str_to_index(&poco.input), 1);
         assert_eq!(encoder_str_to_index(&poco.encoder), 5);
         assert_eq!(poco.bitrate, "");
+        assert_eq!(position_str_to_index(&poco.position), 3);
+        assert_eq!(codec_str_to_index(&poco.codec), 0);
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

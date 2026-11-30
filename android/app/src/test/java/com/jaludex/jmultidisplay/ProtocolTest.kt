@@ -83,6 +83,35 @@ class ProtocolTest {
     }
 
     @Test
+    fun v2HelloAndHevcConfigRoundtrip() {
+        val out = ByteArrayOutputStream()
+        Protocol.writeHello(
+            out = out,
+            width = 2400,
+            height = 1080,
+            dpi = 395,
+            refreshMhz = 120000,
+            maxCodecW = 4096,
+            maxCodecH = 2160,
+            codecFlags = Protocol.CODEC_FLAG_H264 or Protocol.CODEC_FLAG_HEVC,
+        )
+        val frame = Protocol.readFrame(ByteArrayInputStream(out.toByteArray()))
+        assertEquals(FrameType.HELLO, frame.type)
+        assertEquals(Protocol.HELLO_V2_SIZE, frame.payload.size)
+
+        val cfgV2 = byteArrayOf(
+            0x00, 0x00, 0x09, 0x60, // 2400
+            0x00, 0x00, 0x04, 0x38, // 1080
+            0x00, 0x00, 0x00, 0x00, // rot=0
+            0x00, 0x00, 0x00, 0x01, // VideoCodec.HEVC
+        )
+        assertEquals(
+            ConfigPayload(width = 2400, height = 1080, rotationDeg = 0, codec = VideoCodec.HEVC),
+            Protocol.decodeConfigPayload(cfgV2),
+        )
+    }
+
+    @Test
     fun inputEncodeMatchesSharedVector() {
         val bytes = Protocol.encodeInputFrame(
             action = InputAction.DOWN,

@@ -25,8 +25,8 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use protocol::{
-    CONFIG_SIZE, DisplayPlan, FrameHeader, FrameType, HEADER_SIZE, HelloPayload, InputPayload,
-    plan_display,
+    CODEC_FLAG_HEVC, CONFIG_SIZE, CONFIG_V2_SIZE, DisplayPlan, FrameHeader, FrameType,
+    HEADER_SIZE, HelloPayload, InputPayload, VideoCodec, plan_display,
 };
 
 pub use platform::{InputInjector, InputMode, VirtualDisplay};
@@ -59,10 +59,26 @@ pub enum EncoderChoice {
     Openh264,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DisplayPosition {
+    Right,
+    Left,
+    Top,
+    Bottom,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CodecChoice {
+    Auto,
+    H264,
+    Hevc,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedEncoder {
     pub factory: &'static str,
     pub kind: EncoderKind,
+    pub codec: VideoCodec,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,8 +123,10 @@ pub struct HostConfig {
     pub port: u16,
     pub source: SourceMode,
     pub encoder: EncoderChoice,
+    pub codec: CodecChoice,
     pub mode: PerfMode,
     pub orientation: OrientationLock,
+    pub position: DisplayPosition,
     pub input_mode: InputMode,
     pub bitrate_override: Option<u32>,
 }
@@ -120,8 +138,10 @@ impl Default for HostConfig {
             port: 27183,
             source: SourceMode::Native,
             encoder: EncoderChoice::Auto,
+            codec: CodecChoice::Auto,
             mode: PerfMode::Quality,
             orientation: OrientationLock::Auto,
+            position: DisplayPosition::Right,
             input_mode: InputMode::Touch,
             bitrate_override: None,
         }
@@ -209,9 +229,32 @@ fn parse_args() -> Result<ParsedArgs, String> {
                     other => return Err(format!("encoder desconocido: {other}")),
                 }
             }
+            "--codec" => {
+                force_cli = true;
+                match next(&mut args, "--codec")?.as_str() {
+                    "auto" => cfg.codec = CodecChoice::Auto,
+                    "h264" => cfg.codec = CodecChoice::H264,
+                    "hevc" | "h265" => cfg.codec = CodecChoice::Hevc,
+                    other => return Err(format!("códec desconocido: {other} (usa auto|h264|hevc)")),
+                }
+            }
+            "--position" => {
+                force_cli = true;
+                match next(&mut args, "--position")?.as_str() {
+                    "right" => cfg.position = DisplayPosition::Right,
+                    "left" => cfg.position = DisplayPosition::Left,
+                    "top" => cfg.position = DisplayPosition::Top,
+                    "bottom" => cfg.position = DisplayPosition::Bottom,
+                    other => {
+                        return Err(format!(
+                            "posición desconocida: {other} (usa right|left|top|bottom)"
+                        ));
+                    }
+                }
+            }
             "-h" | "--help" => {
                 println!(
-                    "Uso: jmultidisplay-host [--cli] [--mode quality|balanced|performance] [--orientation auto|landscape|portrait] [--input touch|pointer] [--encoder auto|nvenc|vaapi|qsv|amf|mf|openh264] [--bitrate <kbps>] [--source native|test] [--host 127.0.0.1] [--port 27183]"
+                    "Uso: jmultidisplay-host [--cli] [--mode quality|balanced|performance] [--orientation auto|landscape|portrait] [--position right|left|top|bottom] [--input touch|pointer] [--encoder auto|nvenc|vaapi|qsv|amf|mf|openh264] [--codec auto|h264|hevc] [--bitrate <kbps>] [--source native|test] [--host 127.0.0.1] [--port 27183]"
                 );
                 std::process::exit(0);
             }
@@ -221,9 +264,12 @@ fn parse_args() -> Result<ParsedArgs, String> {
     Ok(ParsedArgs { cfg, force_cli })
 }
 
-pub fn resolve_encoder(choice: EncoderChoice) -> Result<ResolvedEncoder, String> {
-    let candidates: &[(&str, EncoderKind)] = match choice {
-        EncoderChoice::Auto => &[
+pub fn resolve_encoder_for_codec(
+    choice: EncoderChoice,
+    codec: VideoCodec,
+) -> Result<ResolvedEncoder, String> {
+    let candidates: &[(&str, EncoderKind)] = match (codec, choice) {
+        (VideoCodec::H264, EncoderChoice::Auto) => &[
             ("nvh264enc", EncoderKind::Nvenc),
             ("vah264enc", EncoderKind::Vaapi),
             ("vaapih264enc", EncoderKind::Vaapi),
@@ -232,20 +278,69 @@ pub fn resolve_encoder(choice: EncoderChoice) -> Result<ResolvedEncoder, String>
             ("mfh264enc", EncoderKind::Mf),
             ("openh264enc", EncoderKind::Openh264),
         ],
-        EncoderChoice::Nvenc => &[("nvh264enc", EncoderKind::Nvenc)],
-        EncoderChoice::Vaapi => &[("vah264enc", EncoderKind::Vaapi), ("vaapih264enc", EncoderKind::Vaapi)],
-        EncoderChoice::Qsv => &[("qsvh264enc", EncoderKind::Qsv)],
-        EncoderChoice::Amf => &[("amfh264enc", EncoderKind::Amf)],
-        EncoderChoice::Mf => &[("mfh264enc", EncoderKind::Mf)],
-        EncoderChoice::Openh264 => &[("openh264enc", EncoderKind::Openh264)],
+        (VideoCodec::H264, EncoderChoice::Nvenc) => &[("nvh264enc", EncoderKind::Nvenc)],
+        (VideoCodec::H264, EncoderChoice::Vaapi) => &[
+            ("vah264enc", EncoderKind::Vaapi),
+            ("vaapih264enc", EncoderKind::Vaapi),
+        ],
+        (VideoCodec::H264, EncoderChoice::Qsv) => &[("qsvh264enc", EncoderKind::Qsv)],
+        (VideoCodec::H264, EncoderChoice::Amf) => &[("amfh264enc", EncoderKind::Amf)],
+        (VideoCodec::H264, EncoderChoice::Mf) => &[("mfh264enc", EncoderKind::Mf)],
+        (VideoCodec::H264, EncoderChoice::Openh264) => &[("openh264enc", EncoderKind::Openh264)],
+        (VideoCodec::Hevc, EncoderChoice::Auto) => &[
+            ("nvh265enc", EncoderKind::Nvenc),
+            ("vah265enc", EncoderKind::Vaapi),
+            ("vaapih265enc", EncoderKind::Vaapi),
+            ("qsvh265enc", EncoderKind::Qsv),
+            ("amfh265enc", EncoderKind::Amf),
+            ("mfh265enc", EncoderKind::Mf),
+        ],
+        (VideoCodec::Hevc, EncoderChoice::Nvenc) => &[("nvh265enc", EncoderKind::Nvenc)],
+        (VideoCodec::Hevc, EncoderChoice::Vaapi) => &[
+            ("vah265enc", EncoderKind::Vaapi),
+            ("vaapih265enc", EncoderKind::Vaapi),
+        ],
+        (VideoCodec::Hevc, EncoderChoice::Qsv) => &[("qsvh265enc", EncoderKind::Qsv)],
+        (VideoCodec::Hevc, EncoderChoice::Amf) => &[("amfh265enc", EncoderKind::Amf)],
+        (VideoCodec::Hevc, EncoderChoice::Mf) => &[("mfh265enc", EncoderKind::Mf)],
+        (VideoCodec::Hevc, EncoderChoice::Openh264) => &[],
     };
 
     for &(factory, kind) in candidates {
         if gst::ElementFactory::find(factory).is_some() {
-            return Ok(ResolvedEncoder { factory, kind });
+            return Ok(ResolvedEncoder {
+                factory,
+                kind,
+                codec,
+            });
         }
     }
-    Err("no hay ningún codificador H.264 disponible en GStreamer".to_string())
+    Err(format!(
+        "no hay ningún codificador {:?} disponible en GStreamer",
+        codec
+    ))
+}
+
+fn negotiate_encoder_with<F>(
+    codec_choice: CodecChoice,
+    enc_choice: EncoderChoice,
+    hello: HelloPayload,
+    mut resolver: F,
+) -> Result<ResolvedEncoder, String>
+where
+    F: FnMut(EncoderChoice, VideoCodec) -> Result<ResolvedEncoder, String>,
+{
+    let client_hevc = (hello.codec_flags & CODEC_FLAG_HEVC) != 0;
+    if client_hevc && matches!(codec_choice, CodecChoice::Auto | CodecChoice::Hevc) {
+        if let Ok(enc) = resolver(enc_choice, VideoCodec::Hevc) {
+            return Ok(enc);
+        }
+    }
+    resolver(enc_choice, VideoCodec::H264)
+}
+
+fn negotiate_encoder(cfg: &HostConfig, hello: HelloPayload) -> Result<ResolvedEncoder, String> {
+    negotiate_encoder_with(cfg.codec, cfg.encoder, hello, resolve_encoder_for_codec)
 }
 
 fn apply_orientation_lock(mut hello: HelloPayload, lock: OrientationLock) -> HelloPayload {
@@ -334,10 +429,17 @@ fn build_pipeline_desc(
         ),
     };
 
+    let parser_caps = match enc.codec {
+        VideoCodec::H264 => {
+            "h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au"
+        }
+        VideoCodec::Hevc => {
+            "h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au"
+        }
+    };
+
     format!(
-        "{source_desc} ! {enc_desc} ! \
-         h264parse config-interval=-1 ! \
-         video/x-h264,stream-format=byte-stream,alignment=au ! \
+        "{source_desc} ! {enc_desc} ! {parser_caps} ! \
          appsink name=sink sync=false max-buffers=1 drop=true"
     )
 }
@@ -387,13 +489,99 @@ fn is_stopped(session_stop: &AtomicBool) -> bool {
     GLOBAL_STOP.load(Ordering::Relaxed) || session_stop.load(Ordering::Relaxed)
 }
 
+#[derive(Default)]
+struct ServerPool {
+    cached_vmon: Option<(VirtualDisplay, Instant)>,
+    active_outputs: Vec<String>,
+    active_count: usize,
+}
+
+struct ActiveSlot {
+    pool: Arc<Mutex<ServerPool>>,
+    output_name: Option<String>,
+}
+
+impl Drop for ActiveSlot {
+    fn drop(&mut self) {
+        if let Ok(mut p) = self.pool.lock() {
+            p.active_count = p.active_count.saturating_sub(1);
+            if let Some(ref out) = self.output_name {
+                p.active_outputs.retain(|o| o != out);
+            }
+        }
+    }
+}
+
+fn acquire_virtual_display(
+    pool: &Arc<Mutex<ServerPool>>,
+    slot: &mut ActiveSlot,
+    width: u32,
+    height: u32,
+    pos: DisplayPosition,
+) -> Result<VirtualDisplay, String> {
+    let (cached, exclude, single_client) = {
+        let mut p = pool.lock().unwrap();
+        let single = p.active_count <= 1;
+        let cached = if single { p.cached_vmon.take() } else { None };
+        let exclude = p.active_outputs.clone();
+        (cached, exclude, single)
+    };
+
+    if single_client {
+        if let Some((mut vm, _)) = cached {
+            if vm.is_alive() {
+                if vm.size() == (width, height) && vm.position() == pos {
+                    println!(
+                        "Reutilizando monitor virtual activo: {}x{} (pw_serial={})",
+                        width,
+                        height,
+                        vm.pw_serial(),
+                    );
+                    let name = vm.output_name().to_string();
+                    slot.output_name = Some(name.clone());
+                    pool.lock().unwrap().active_outputs.push(name);
+                    return Ok(vm);
+                }
+                if vm.reconfigure(width, height, pos).is_ok() {
+                    println!(
+                        "Rotación/reconfiguración en caliente sin recrear monitor: {}x{} (pos={}+{})",
+                        width,
+                        height,
+                        vm.layout.virt_x,
+                        vm.layout.virt_y,
+                    );
+                    let name = vm.output_name().to_string();
+                    slot.output_name = Some(name.clone());
+                    pool.lock().unwrap().active_outputs.push(name);
+                    return Ok(vm);
+                }
+            }
+        }
+    }
+
+    let vm = VirtualDisplay::spawn(width, height, pos, &exclude)?;
+    println!(
+        "Monitor virtual activo: {}x{} ({}, pw_serial={}, pos={}+{})",
+        width,
+        height,
+        vm.output_name(),
+        vm.pw_serial(),
+        vm.layout.virt_x,
+        vm.layout.virt_y
+    );
+    let name = vm.output_name().to_string();
+    slot.output_name = Some(name.clone());
+    pool.lock().unwrap().active_outputs.push(name);
+    Ok(vm)
+}
+
 fn handle_client(
     mut reader: TcpStream,
     cfg: &HostConfig,
-    enc: ResolvedEncoder,
     session_stop: &Arc<AtomicBool>,
     on_status: &StatusCallback,
-    cached_vmon: &mut Option<(VirtualDisplay, Instant)>,
+    pool: &Arc<Mutex<ServerPool>>,
+    slot: &mut ActiveSlot,
 ) -> Result<(), String> {
     // En Windows los sockets aceptados de un listener no-bloqueante heredan non-blocking.
     let _ = reader.set_nonblocking(false);
@@ -406,9 +594,11 @@ fn handle_client(
     }
     let raw_hello = HelloPayload::decode(&payload).map_err(|e| format!("HELLO inválido: {e}"))?;
     let hello = apply_orientation_lock(raw_hello, cfg.orientation);
+    let enc = negotiate_encoder(cfg, hello)?;
     let (max_w, max_h, default_bitrate, keepalive_ms) = cfg.mode.params();
     let bitrate_kbps = cfg.bitrate_override.unwrap_or(default_bitrate);
-    let plan = plan_display(hello, max_w, max_h);
+    let mut plan = plan_display(hello, max_w, max_h);
+    plan.config.codec = enc.codec;
 
     let msg = format!(
         "Transmitiendo {}x{} ({}) · {}",
@@ -423,13 +613,14 @@ fn handle_client(
         String::new()
     };
     println!(
-        "HELLO: {}x{} @ {:.2} Hz, {} dpi{codec_cap} [modo={}, enc={}] -> monitor {}x{}, stream {}x{} (rot={}°, {} kbps)",
+        "HELLO: {}x{} @ {:.2} Hz, {} dpi{codec_cap} [modo={}, enc={}, codec={:?}] -> monitor {}x{}, stream {}x{} (rot={}°, {} kbps)",
         hello.width,
         hello.height,
         hello.refresh_mhz as f64 / 1000.0,
         hello.dpi,
         cfg.mode.as_str(),
         enc.factory,
+        enc.codec,
         plan.virtual_width,
         plan.virtual_height,
         plan.config.width,
@@ -445,45 +636,29 @@ fn handle_client(
             .map_err(|e| format!("error clonando socket: {e}"))?,
     ));
 
-    let config_bytes = plan.config.encode();
-    assert_eq!(config_bytes.len(), CONFIG_SIZE);
-    write_frame(&writer, FrameType::Config, 0, &config_bytes)
-        .map_err(|e| format!("error enviando CONFIG: {e}"))?;
+    let use_v2_cfg = payload.len() >= protocol::HELLO_V2_SIZE || enc.codec != VideoCodec::H264;
+    if use_v2_cfg {
+        let config_bytes = plan.config.encode_v2();
+        assert_eq!(config_bytes.len(), CONFIG_V2_SIZE);
+        write_frame(&writer, FrameType::Config, 0, &config_bytes)
+            .map_err(|e| format!("error enviando CONFIG: {e}"))?;
+    } else {
+        let config_bytes = plan.config.encode();
+        assert_eq!(config_bytes.len(), CONFIG_SIZE);
+        write_frame(&writer, FrameType::Config, 0, &config_bytes)
+            .map_err(|e| format!("error enviando CONFIG: {e}"))?;
+    }
 
     let mut vmon = match cfg.source {
-        SourceMode::Native => {
-            let reused = cached_vmon
-                .take()
-                .map(|(vm, _)| vm)
-                .filter(|vm| vm.size() == (plan.virtual_width, plan.virtual_height))
-                .and_then(|mut vm| vm.is_alive().then_some(vm));
-            let vm = match reused {
-                Some(vm) => {
-                    println!(
-                        "Reutilizando monitor virtual activo: {}x{} (pw_serial={})",
-                        plan.virtual_width,
-                        plan.virtual_height,
-                        vm.pw_serial(),
-                    );
-                    vm
-                }
-                None => {
-                    let vm = VirtualDisplay::spawn(plan.virtual_width, plan.virtual_height)?;
-                    println!(
-                        "Monitor virtual activo: {}x{} (pw_serial={}, pos={}+{})",
-                        plan.virtual_width,
-                        plan.virtual_height,
-                        vm.pw_serial(),
-                        vm.layout.virt_x,
-                        vm.layout.virt_y
-                    );
-                    vm
-                }
-            };
-            Some(vm)
-        }
+        SourceMode::Native => Some(acquire_virtual_display(
+            pool,
+            slot,
+            plan.virtual_width,
+            plan.virtual_height,
+            cfg.position,
+        )?),
         SourceMode::Test => {
-            *cached_vmon = None;
+            pool.lock().unwrap().cached_vmon = None;
             None
         }
     };
@@ -628,11 +803,18 @@ fn handle_client(
     let _ = reader.shutdown(std::net::Shutdown::Both);
     let _ = pipeline.set_state(gst::State::Null);
 
-    // Mantiene el monitor virtual vivo unos segundos para reconexiones breves sin perder ventanas.
+    // Mantiene el monitor virtual vivo unos segundos si no quedan más clientes activos.
     if !is_stopped(session_stop) {
         if let Some(mut vm) = vmon.take() {
             if vm.is_alive() {
-                *cached_vmon = Some((vm, Instant::now()));
+                let mut p = pool.lock().unwrap();
+                if p.active_count <= 1 {
+                    if let Some(ref out) = slot.output_name {
+                        p.active_outputs.retain(|o| o != out);
+                    }
+                    slot.output_name = None;
+                    p.cached_vmon = Some((vm, Instant::now()));
+                }
             }
         }
     }
@@ -644,7 +826,8 @@ pub fn run_server(
     session_stop: Arc<AtomicBool>,
     on_status: StatusCallback,
 ) -> Result<(), String> {
-    let enc = resolve_encoder(cfg.encoder)?;
+    let default_enc = resolve_encoder_for_codec(cfg.encoder, VideoCodec::H264)
+        .or_else(|_| resolve_encoder_for_codec(cfg.encoder, VideoCodec::Hevc))?;
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = TcpListener::bind(&addr).map_err(|e| format!("No se pudo escuchar en {addr}: {e}"))?;
     if let Ok(local) = listener.local_addr() {
@@ -655,31 +838,63 @@ pub fn run_server(
         }
     }
     let _ = listener.set_nonblocking(true);
-    let wait_msg = format!("Esperando dispositivo en {addr} ({})", enc.factory);
-    println!("Escuchando TCP en {addr} (modo={}, encoder={})", cfg.mode.as_str(), enc.factory);
+    let wait_msg = format!("Esperando dispositivo en {addr} ({})", default_enc.factory);
+    println!(
+        "Escuchando TCP en {addr} (modo={}, encoder={}, codec={:?})",
+        cfg.mode.as_str(),
+        default_enc.factory,
+        cfg.codec
+    );
     on_status(&wait_msg, "0.0 fps | 0 kbps");
 
-    let mut cached_vmon: Option<(VirtualDisplay, Instant)> = None;
+    let pool = Arc::new(Mutex::new(ServerPool::default()));
+    let mut workers: Vec<thread::JoinHandle<()>> = Vec::new();
 
     while !is_stopped(&session_stop) {
+        workers.retain(|h| !h.is_finished());
         match listener.accept() {
             Ok((stream, peer)) => {
                 println!("Cliente conectado desde {peer}");
-                if let Err(e) =
-                    handle_client(stream, &cfg, enc, &session_stop, &on_status, &mut cached_vmon)
-                {
-                    eprintln!("Sesión finalizada con error: {e}");
-                    on_status(&format!("Error de sesión: {e}"), "0.0 fps | 0 kbps");
-                } else if !is_stopped(&session_stop) {
-                    on_status(&wait_msg, "0.0 fps | 0 kbps");
-                }
+                pool.lock().unwrap().active_count += 1;
+                let cfg_c = cfg.clone();
+                let stop_c = Arc::clone(&session_stop);
+                let status_c = Arc::clone(&on_status);
+                let pool_c = Arc::clone(&pool);
+                let wait_c = wait_msg.clone();
+                let h = thread::spawn(move || {
+                    let mut slot = ActiveSlot {
+                        pool: Arc::clone(&pool_c),
+                        output_name: None,
+                    };
+                    if let Err(e) =
+                        handle_client(stream, &cfg_c, &stop_c, &status_c, &pool_c, &mut slot)
+                    {
+                        eprintln!("Sesión finalizada con error: {e}");
+                        status_c(&format!("Error de sesión: {e}"), "0.0 fps | 0 kbps");
+                    } else if !is_stopped(&stop_c)
+                        && pool_c.lock().map(|p| p.active_count <= 1).unwrap_or(true)
+                    {
+                        status_c(&wait_c, "0.0 fps | 0 kbps");
+                    }
+                });
+                workers.push(h);
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                if let Some((_, idle_since)) = &cached_vmon {
-                    if idle_since.elapsed() >= VMON_GRACE_PERIOD {
-                        cached_vmon = None;
-                        println!("Monitor virtual liberado tras inactividad");
+                let expired = {
+                    let mut p = pool.lock().unwrap();
+                    if let Some((_, idle_since)) = &p.cached_vmon {
+                        if idle_since.elapsed() >= VMON_GRACE_PERIOD {
+                            p.cached_vmon = None;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
                     }
+                };
+                if expired {
+                    println!("Monitor virtual liberado tras inactividad");
                 }
                 thread::sleep(Duration::from_millis(100));
             }
@@ -689,7 +904,10 @@ pub fn run_server(
             }
         }
     }
-    drop(cached_vmon);
+    for h in workers {
+        let _ = h.join();
+    }
+    pool.lock().unwrap().cached_vmon = None;
     on_status("Detenido", "0.0 fps | 0 kbps");
     println!("Host detenido limpiamente");
     Ok(())
@@ -733,5 +951,51 @@ fn main() {
             eprintln!("Error: {e}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::CODEC_FLAG_H264;
+
+    #[test]
+    fn codec_negotiation_picks_hevc_only_when_supported_and_allowed() {
+        let mock = |_enc: EncoderChoice, codec: VideoCodec| -> Result<ResolvedEncoder, String> {
+            Ok(ResolvedEncoder {
+                factory: if codec == VideoCodec::Hevc { "nvh265enc" } else { "nvh264enc" },
+                kind: EncoderKind::Nvenc,
+                codec,
+            })
+        };
+        let mut hello = HelloPayload {
+            width: 1920,
+            height: 1200,
+            dpi: 240,
+            refresh_mhz: 60000,
+            max_codec_w: 2048,
+            max_codec_h: 1088,
+            codec_flags: CODEC_FLAG_H264 | CODEC_FLAG_HEVC,
+        };
+        assert_eq!(
+            negotiate_encoder_with(CodecChoice::Auto, EncoderChoice::Auto, hello, mock)
+                .unwrap()
+                .codec,
+            VideoCodec::Hevc
+        );
+        assert_eq!(
+            negotiate_encoder_with(CodecChoice::H264, EncoderChoice::Auto, hello, mock)
+                .unwrap()
+                .codec,
+            VideoCodec::H264
+        );
+
+        hello.codec_flags = CODEC_FLAG_H264;
+        assert_eq!(
+            negotiate_encoder_with(CodecChoice::Auto, EncoderChoice::Auto, hello, mock)
+                .unwrap()
+                .codec,
+            VideoCodec::H264
+        );
     }
 }
