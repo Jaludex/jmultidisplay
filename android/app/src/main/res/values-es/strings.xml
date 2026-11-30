@@ -3,4 +3,15 @@
     <string name="app_name">jmultidisplay</string>
     <string name="status_waiting">Esperando conexión del host por USB…</string>
     <string name="status_connecting">Conectando con el host…</string>
+    <string name="btn_settings">Configuración</string>
+    <string name="settings_title">Configuración de jmultidisplay</string>
+    <string name="settings_host">Dirección / IP del host</string>
+    <string name="settings_port">Puerto TCP</string>
+    <string name="settings_hevc">Preferir HEVC (H.265) si está disponible</string>
+    <string name="settings_keep_on">Mantener pantalla encendida</string>
+    <string name="settings_decoders">Decodificadores HW detectados</string>
+    <string name="settings_none">Ninguno</string>
+    <string name="settings_save">Guardar</string>
+    <string name="settings_cancel">Cancelar</string>
+    <string name="settings_invalid">Ingresa un host y puerto válido (1–65535).</string>
 </resources>

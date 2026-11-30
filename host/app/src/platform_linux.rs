@@ -93,12 +93,15 @@ enum VirtualBackend {
     },
 }
 
+use crate::DisplayPosition;
+
 pub struct VirtualDisplay {
     backend: VirtualBackend,
     output_name: String,
     before_outputs: HashSet<String>,
     req_w: u32,
     req_h: u32,
+    pos: DisplayPosition,
     pub layout: DesktopLayout,
 }
 
@@ -238,19 +241,29 @@ fn detect_new_virtual_output(before: &HashSet<String>) -> String {
 }
 
 impl VirtualDisplay {
-    pub fn spawn(width: u32, height: u32) -> Result<Self, String> {
-        match Self::spawn_portal(width, height) {
-            Ok(vm) => Ok(vm),
+    pub fn spawn(
+        width: u32,
+        height: u32,
+        pos: DisplayPosition,
+        exclude_devices: &[String],
+    ) -> Result<Self, String> {
+        // Si ya hay otra sesión portal activa, intenta portal igualmente o usa krfb con nombre distinto.
+        match Self::spawn_portal(width, height, pos) {
+            Ok(vm) if !exclude_devices.contains(&vm.output_name) => Ok(vm),
+            Ok(vm) => {
+                drop(vm);
+                Self::spawn_krfb(width, height, pos, exclude_devices)
+            }
             Err(portal_err) => {
                 eprintln!(
                     "Aviso: portal ScreenCast no disponible ({portal_err}); usando respaldo krfb-virtualmonitor"
                 );
-                Self::spawn_krfb(width, height)
+                Self::spawn_krfb(width, height, pos, exclude_devices)
             }
         }
     }
 
-    pub fn spawn_portal(width: u32, height: u32) -> Result<Self, String> {
+    pub fn spawn_portal(width: u32, height: u32, pos: DisplayPosition) -> Result<Self, String> {
         let before_outputs = list_kscreen_output_names();
         let conn = Connection::session()
             .map_err(|e| format!("no se pudo conectar al bus de sesión D-Bus: {e}"))?;
@@ -348,7 +361,7 @@ impl VirtualDisplay {
             .map_err(|e| format!("fd PipeWire inválido: {e}"))?;
 
         let output_name = detect_new_virtual_output(&before_outputs);
-        let layout = compute_target_layout(width, height, &output_name);
+        let layout = compute_target_layout(width, height, &output_name, pos);
         println!("Portal VIRTUAL activo: output={output_name}, node_id={node_id} (cursor embebido)");
 
         Ok(Self {
@@ -362,17 +375,28 @@ impl VirtualDisplay {
             before_outputs,
             req_w: width,
             req_h: height,
+            pos,
             layout,
         })
     }
 
-    pub fn spawn_krfb(width: u32, height: u32) -> Result<Self, String> {
+    pub fn spawn_krfb(
+        width: u32,
+        height: u32,
+        pos: DisplayPosition,
+        exclude_devices: &[String],
+    ) -> Result<Self, String> {
         let rfb_port = TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
             .map_err(|e| format!("no se pudo reservar puerto efímero: {e}"))?;
         let password = generate_ephemeral_password();
         let res = format!("{width}x{height}");
+        let mon_name = if exclude_devices.is_empty() {
+            VIRTUAL_MONITOR_NAME.to_string()
+        } else {
+            format!("{VIRTUAL_MONITOR_NAME}-{}", exclude_devices.len() + 1)
+        };
 
         // Fuerza modificador lineal (modifier=0) para evitar EGL_BAD_MATCH con DMABuf 4-tiled de Intel.
         let mut child = Command::new("krfb-virtualmonitor")
@@ -381,7 +405,7 @@ impl VirtualDisplay {
                 "--resolution",
                 &res,
                 "--name",
-                VIRTUAL_MONITOR_NAME,
+                &mon_name,
                 "--password",
                 &password,
                 "--port",
@@ -393,7 +417,7 @@ impl VirtualDisplay {
             .spawn()
             .map_err(|e| format!("no se pudo lanzar krfb-virtualmonitor: {e}"))?;
 
-        let output_name = format!("Virtual-{VIRTUAL_MONITOR_NAME}");
+        let output_name = format!("Virtual-{mon_name}");
         let target_media_name = format!("kwin-screencast-{output_name}");
         let deadline = Instant::now() + Duration::from_secs(4);
         while Instant::now() < deadline {
@@ -401,7 +425,7 @@ impl VirtualDisplay {
                 return Err(format!("krfb-virtualmonitor terminó prematuramente: {status}"));
             }
             if let Some(serial) = find_kwin_pipewire_serial(&target_media_name) {
-                let layout = compute_target_layout(width, height, &output_name);
+                let layout = compute_target_layout(width, height, &output_name, pos);
                 return Ok(Self {
                     backend: VirtualBackend::Krfb {
                         child,
@@ -411,6 +435,7 @@ impl VirtualDisplay {
                     before_outputs: HashSet::new(),
                     req_w: width,
                     req_h: height,
+                    pos,
                     layout,
                 });
             }
@@ -479,6 +504,31 @@ impl VirtualDisplay {
         (self.req_w, self.req_h)
     }
 
+    pub fn position(&self) -> DisplayPosition {
+        self.pos
+    }
+
+    pub fn reconfigure(
+        &mut self,
+        width: u32,
+        height: u32,
+        pos: DisplayPosition,
+    ) -> Result<(), String> {
+        match &self.backend {
+            VirtualBackend::Portal { .. } => {
+                self.req_w = width;
+                self.req_h = height;
+                self.pos = pos;
+                self.layout = compute_target_layout(width, height, &self.output_name, pos);
+                self.align_and_wake();
+                Ok(())
+            }
+            VirtualBackend::Krfb { .. } => {
+                Err("krfb-virtualmonitor requiere recrear la sesión".to_string())
+            }
+        }
+    }
+
     pub fn is_alive(&mut self) -> bool {
         match &mut self.backend {
             VirtualBackend::Portal { .. } => true,
@@ -490,6 +540,7 @@ impl VirtualDisplay {
         let layout = self.layout;
         let fallback_name = self.output_name.clone();
         let before = self.before_outputs.clone();
+        let pos = self.pos;
         let is_portal = matches!(self.backend, VirtualBackend::Portal { .. });
         thread::spawn(move || {
             // En portal Wayland la salida virtual puede aparecer en KScreen tras iniciar pipewiresrc.
@@ -505,7 +556,12 @@ impl VirtualDisplay {
             } else {
                 thread::sleep(Duration::from_millis(250));
             }
-            let target = compute_target_layout(layout.virt_w as u32, layout.virt_h as u32, &out_name);
+            let target = compute_target_layout(
+                layout.virt_w as u32,
+                layout.virt_h as u32,
+                &out_name,
+                pos,
+            );
             let out_pos = format!("output.{out_name}.position");
             let _ = Command::new("kscreen-doctor")
                 .arg(format!("{out_pos}.{},{}", target.virt_x, target.virt_y + 1))
@@ -548,9 +604,17 @@ impl Drop for VirtualDisplay {
     }
 }
 
-fn compute_target_layout(virt_w: u32, virt_h: u32, virt_name: &str) -> DesktopLayout {
-    let mut max_right = 0i32;
-    let mut max_bottom = 0i32;
+fn compute_target_layout(
+    virt_w: u32,
+    virt_h: u32,
+    virt_name: &str,
+    pos: DisplayPosition,
+) -> DesktopLayout {
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_right = i32::MIN;
+    let mut max_bottom = i32::MIN;
+    let mut found_other = false;
 
     if let Ok(out) = Command::new("kscreen-doctor").arg("-j").output() {
         if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
@@ -566,24 +630,44 @@ fn compute_target_layout(virt_w: u32, virt_h: u32, virt_name: &str) -> DesktopLa
                     let y = o.pointer("/pos/y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                     let w = o.pointer("/size/width").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                     let h = o.pointer("/size/height").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                    max_right = max_right.max(x + w);
-                    max_bottom = max_bottom.max(y + h);
+                    if w > 0 && h > 0 {
+                        found_other = true;
+                        min_x = min_x.min(x);
+                        min_y = min_y.min(y);
+                        max_right = max_right.max(x + w);
+                        max_bottom = max_bottom.max(y + h);
+                    }
                 }
             }
         }
     }
 
-    let virt_x = if max_right > 0 { max_right } else { 1920 };
-    let virt_y = 0;
+    if !found_other {
+        min_x = 0;
+        min_y = 0;
+        max_right = 1920;
+        max_bottom = 1080;
+    }
+
     let vw = virt_w as i32;
     let vh = virt_h as i32;
+    let (virt_x, virt_y) = match pos {
+        DisplayPosition::Right => (max_right, 0),
+        DisplayPosition::Left => (min_x - vw, 0),
+        DisplayPosition::Top => (0, min_y - vh),
+        DisplayPosition::Bottom => (0, max_bottom),
+    };
+    let all_min_x = min_x.min(virt_x);
+    let all_min_y = min_y.min(virt_y);
+    let all_max_r = max_right.max(virt_x + vw);
+    let all_max_b = max_bottom.max(virt_y + vh);
     DesktopLayout {
         virt_x,
         virt_y,
         virt_w: vw,
         virt_h: vh,
-        total_w: (virt_x + vw).max(max_right).max(1),
-        total_h: (virt_y + vh).max(max_bottom).max(1),
+        total_w: (all_max_r - all_min_x).max(1),
+        total_h: (all_max_b - all_min_y).max(1),
     }
 }
 

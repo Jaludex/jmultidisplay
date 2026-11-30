@@ -90,10 +90,13 @@ pub struct DesktopLayout {
     pub total_h: i32,
 }
 
+use crate::DisplayPosition;
+
 pub struct VirtualDisplay {
     device_name: String,
     device_wide: Vec<u16>,
     hmonitor: usize,
+    pos: DisplayPosition,
     pub layout: DesktopLayout,
 }
 
@@ -106,14 +109,26 @@ fn to_wide_z(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Inserta la resolución solicitada en `vdd_settings.xml` si no está presente y garantiza `<count>` >= 1.
-fn ensure_vdd_resolution(xml: &str, width: u32, height: u32) -> Option<String> {
+/// Inserta la resolución solicitada en `vdd_settings.xml` si no está presente y garantiza `<count>` >= `min_count`.
+fn ensure_vdd_resolution(
+    xml: &str,
+    width: u32,
+    height: u32,
+    min_count: u32,
+) -> Option<String> {
     let mut updated = xml.to_string();
     let mut changed = false;
 
-    if updated.contains("<count>0</count>") {
-        updated = updated.replacen("<count>0</count>", "<count>1</count>", 1);
-        changed = true;
+    if let (Some(s), Some(e)) = (updated.find("<count>"), updated.find("</count>")) {
+        let start = s + "<count>".len();
+        if start <= e {
+            if let Ok(cur) = updated[start..e].trim().parse::<u32>() {
+                if cur < min_count {
+                    updated.replace_range(start..e, &min_count.to_string());
+                    changed = true;
+                }
+            }
+        }
     }
 
     let w_tag = format!("<width>{width}</width>");
@@ -137,17 +152,21 @@ fn ensure_vdd_resolution(xml: &str, width: u32, height: u32) -> Option<String> {
     changed.then_some(updated)
 }
 
-fn maybe_update_vdd_settings(width: u32, height: u32) {
+fn maybe_update_vdd_settings(width: u32, height: u32, min_count: u32) -> bool {
     let path = Path::new(VDD_SETTINGS_PATH);
     let Ok(xml) = fs::read_to_string(path) else {
-        return;
+        return false;
     };
-    if let Some(new_xml) = ensure_vdd_resolution(&xml, width, height) {
+    if let Some(new_xml) = ensure_vdd_resolution(&xml, width, height, min_count) {
         match fs::write(path, new_xml) {
-            Ok(()) => thread::sleep(Duration::from_millis(250)),
+            Ok(()) => {
+                thread::sleep(Duration::from_millis(250));
+                return true;
+            }
             Err(e) => eprintln!("Aviso: no se pudo actualizar {VDD_SETTINGS_PATH}: {e}"),
         }
     }
+    false
 }
 
 fn is_vdd_adapter(device_string: &str) -> bool {
@@ -155,7 +174,7 @@ fn is_vdd_adapter(device_string: &str) -> bool {
     lower.contains("virtual display") || lower.contains("mttvdd") || lower.contains("iddsample")
 }
 
-fn find_vdd_device() -> Option<(String, Vec<u16>)> {
+fn find_vdd_device(exclude: &[String]) -> Option<(String, Vec<u16>)> {
     let mut i = 0u32;
     loop {
         let mut dd: DISPLAY_DEVICEW = unsafe { zeroed() };
@@ -166,19 +185,69 @@ fn find_vdd_device() -> Option<(String, Vec<u16>)> {
         let dev_str = utf16_to_string(&dd.DeviceString);
         if is_vdd_adapter(&dev_str) {
             let dev_name = utf16_to_string(&dd.DeviceName);
-            let wide = to_wide_z(&dev_name);
-            return Some((dev_name, wide));
+            if !exclude.iter().any(|ex| ex.eq_ignore_ascii_case(&dev_name)) {
+                let wide = to_wide_z(&dev_name);
+                return Some((dev_name, wide));
+            }
         }
         i += 1;
     }
     None
 }
 
-fn compute_target_layout(virt_w: u32, virt_h: u32, virt_device: &str) -> DesktopLayout {
-    let mut max_right = 0i32;
-    let mut max_bottom = 0i32;
-    let mut found_other = false;
+fn compute_layout_from_rects(
+    virt_w: u32,
+    virt_h: u32,
+    pos: DisplayPosition,
+    others: &[(i32, i32, i32, i32)],
+) -> DesktopLayout {
+    let vw = virt_w as i32;
+    let vh = virt_h as i32;
+    let (min_x, min_y, max_right, max_bottom) = if others.is_empty() {
+        (0, 0, 1920, 1080)
+    } else {
+        let mut min_x = i32::MAX;
+        let mut min_y = i32::MAX;
+        let mut max_r = i32::MIN;
+        let mut max_b = i32::MIN;
+        for &(x, y, w, h) in others {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_r = max_r.max(x + w);
+            max_b = max_b.max(y + h);
+        }
+        (min_x, min_y, max_r, max_b)
+    };
 
+    let (virt_x, virt_y) = match pos {
+        DisplayPosition::Right => (max_right, 0),
+        DisplayPosition::Left => (min_x - vw, 0),
+        DisplayPosition::Top => (0, min_y - vh),
+        DisplayPosition::Bottom => (0, max_bottom),
+    };
+
+    let all_min_x = min_x.min(virt_x);
+    let all_min_y = min_y.min(virt_y);
+    let all_max_r = max_right.max(virt_x + vw);
+    let all_max_b = max_bottom.max(virt_y + vh);
+
+    DesktopLayout {
+        virt_x,
+        virt_y,
+        virt_w: vw,
+        virt_h: vh,
+        total_w: (all_max_r - all_min_x).max(1),
+        total_h: (all_max_b - all_min_y).max(1),
+    }
+}
+
+fn compute_target_layout(
+    virt_w: u32,
+    virt_h: u32,
+    virt_device: &str,
+    pos: DisplayPosition,
+) -> DesktopLayout {
+    let mut others = Vec::new();
     let mut i = 0u32;
     loop {
         let mut dd: DISPLAY_DEVICEW = unsafe { zeroed() };
@@ -199,29 +268,15 @@ fn compute_target_layout(virt_w: u32, virt_h: u32, virt_device: &str) -> Desktop
         if unsafe { EnumDisplaySettingsW(dd.DeviceName.as_ptr(), ENUM_CURRENT_SETTINGS, &mut dm) }
             != 0
         {
-            let pos = unsafe { dm.Anonymous1.Anonymous2.dmPosition };
+            let p = unsafe { dm.Anonymous1.Anonymous2.dmPosition };
             let w = dm.dmPelsWidth as i32;
             let h = dm.dmPelsHeight as i32;
             if w > 0 && h > 0 {
-                found_other = true;
-                max_right = max_right.max(pos.x + w);
-                max_bottom = max_bottom.max(pos.y + h);
+                others.push((p.x, p.y, w, h));
             }
         }
     }
-
-    let virt_x = if found_other { max_right } else { 1920 };
-    let virt_y = 0;
-    let vw = virt_w as i32;
-    let vh = virt_h as i32;
-    DesktopLayout {
-        virt_x,
-        virt_y,
-        virt_w: vw,
-        virt_h: vh,
-        total_w: (virt_x + vw).max(max_right).max(1),
-        total_h: (virt_y + vh).max(max_bottom).max(1),
-    }
+    compute_layout_from_rects(virt_w, virt_h, pos, &others)
 }
 
 fn apply_display_mode(
@@ -329,72 +384,134 @@ fn reload_vdd_driver() -> std::io::Result<()> {
     pipe.flush()
 }
 
-impl VirtualDisplay {
-    pub fn spawn(width: u32, height: u32) -> Result<Self, String> {
-        let (mut device_name, mut device_wide) = find_vdd_device().ok_or_else(|| {
-            "no se encontró el adaptador Virtual Display Driver (MttVDD); verifica que esté instalado e iniciado en Windows".to_string()
-        })?;
-
-        if !has_display_mode(&device_wide, width, height) {
-            maybe_update_vdd_settings(width, height);
-            if let Err(e) = reload_vdd_driver() {
-                eprintln!("Aviso: no se pudo recargar MttVDD vía pipe ({e})");
-            } else {
-                for _ in 0..30 {
-                    thread::sleep(Duration::from_millis(150));
-                    if let Some((name, wide)) = find_vdd_device() {
-                        if has_display_mode(&wide, width, height) {
-                            device_name = name;
-                            device_wide = wide;
-                            break;
-                        }
+fn ensure_mode_and_commit(
+    device_name: &mut String,
+    device_wide: &mut Vec<u16>,
+    width: u32,
+    height: u32,
+    pos: DisplayPosition,
+    min_count: u32,
+    exclude: &[String],
+) -> Result<(DesktopLayout, usize), String> {
+    if !has_display_mode(device_wide, width, height) {
+        maybe_update_vdd_settings(width, height, min_count);
+        if let Err(e) = reload_vdd_driver() {
+            eprintln!("Aviso: no se pudo recargar MttVDD vía pipe ({e})");
+        } else {
+            for _ in 0..30 {
+                thread::sleep(Duration::from_millis(150));
+                if let Some((name, wide)) = find_vdd_device(exclude) {
+                    if has_display_mode(&wide, width, height) {
+                        *device_name = name;
+                        *device_wide = wide;
+                        break;
                     }
                 }
             }
         }
+    }
 
-        let layout = compute_target_layout(width, height, &device_name);
+    let layout = compute_target_layout(width, height, device_name, pos);
+    let mut rc = apply_display_mode(
+        device_wide,
+        layout.virt_x,
+        layout.virt_y,
+        width,
+        height,
+        Some(60),
+    );
+    if rc != DISP_CHANGE_SUCCESSFUL {
+        rc = apply_display_mode(device_wide, layout.virt_x, layout.virt_y, width, height, None);
+    }
+    if rc != DISP_CHANGE_SUCCESSFUL {
+        let hint = if !has_display_mode(device_wide, width, height) {
+            " (el modo no aparece en MttVDD; verifica HKLM\\SOFTWARE\\MikeTheTech\\VirtualDisplayDriver\\VDDPATH)"
+        } else {
+            ""
+        };
+        return Err(format!(
+            "ChangeDisplaySettingsExW falló para {device_name} ({width}x{height}): código {rc}{hint}"
+        ));
+    }
 
-        let mut rc = apply_display_mode(
-            &device_wide,
-            layout.virt_x,
-            layout.virt_y,
+    for _ in 0..20 {
+        if let Some(hm) = find_hmonitor(device_name) {
+            return Ok((layout, hm));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err(format!(
+        "no se pudo resolver HMONITOR para {device_name} tras activar el monitor virtual"
+    ))
+}
+
+impl VirtualDisplay {
+    pub fn spawn(
+        width: u32,
+        height: u32,
+        pos: DisplayPosition,
+        exclude_devices: &[String],
+    ) -> Result<Self, String> {
+        let min_count = (exclude_devices.len() + 1) as u32;
+        let found = find_vdd_device(exclude_devices).or_else(|| {
+            if maybe_update_vdd_settings(width, height, min_count) {
+                let _ = reload_vdd_driver();
+                for _ in 0..30 {
+                    thread::sleep(Duration::from_millis(150));
+                    if let Some(dev) = find_vdd_device(exclude_devices) {
+                        return Some(dev);
+                    }
+                }
+            }
+            None
+        });
+        let (mut device_name, mut device_wide) = found.ok_or_else(|| {
+            "no se encontró un adaptador Virtual Display Driver (MttVDD) libre; verifica que esté instalado e iniciado en Windows".to_string()
+        })?;
+
+        let (layout, hmonitor) = ensure_mode_and_commit(
+            &mut device_name,
+            &mut device_wide,
             width,
             height,
-            Some(60),
-        );
-        if rc != DISP_CHANGE_SUCCESSFUL {
-            rc = apply_display_mode(&device_wide, layout.virt_x, layout.virt_y, width, height, None);
-        }
-        if rc != DISP_CHANGE_SUCCESSFUL {
-            let hint = if !has_display_mode(&device_wide, width, height) {
-                " (el modo no aparece en MttVDD; verifica HKLM\\SOFTWARE\\MikeTheTech\\VirtualDisplayDriver\\VDDPATH)"
-            } else {
-                ""
-            };
-            return Err(format!(
-                "ChangeDisplaySettingsExW falló para {device_name} ({width}x{height}): código {rc}{hint}"
-            ));
-        }
-
-        let mut hmonitor = None;
-        for _ in 0..20 {
-            if let Some(hm) = find_hmonitor(&device_name) {
-                hmonitor = Some(hm);
-                break;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-        let hmonitor = hmonitor.ok_or_else(|| {
-            format!("no se pudo resolver HMONITOR para {device_name} tras activar el monitor virtual")
-        })?;
+            pos,
+            min_count,
+            exclude_devices,
+        )?;
 
         Ok(Self {
             device_name,
             device_wide,
             hmonitor,
+            pos,
             layout,
         })
+    }
+
+    /// Reconfigura resolución/orientación o posición sin destruir el monitor virtual activo.
+    pub fn reconfigure(
+        &mut self,
+        width: u32,
+        height: u32,
+        pos: DisplayPosition,
+    ) -> Result<(), String> {
+        let (layout, hmonitor) = ensure_mode_and_commit(
+            &mut self.device_name,
+            &mut self.device_wide,
+            width,
+            height,
+            pos,
+            1,
+            &[],
+        )?;
+        self.layout = layout;
+        self.hmonitor = hmonitor;
+        self.pos = pos;
+        Ok(())
+    }
+
+    pub fn position(&self) -> DisplayPosition {
+        self.pos
     }
 
     pub fn capture_source_desc(
@@ -747,14 +864,35 @@ mod tests {
   </resolutions>
 </vdd_settings>"#;
 
-        let updated = ensure_vdd_resolution(sample, 1728, 1080).expect("should insert 1728x1080");
+        let updated =
+            ensure_vdd_resolution(sample, 1728, 1080, 1).expect("should insert 1728x1080");
         assert!(updated.contains("<count>1</count>"));
         assert!(updated.contains("<width>1728</width>"));
         assert!(updated.contains("<height>1080</height>"));
         assert!(updated.contains("</resolutions>"));
 
         // Segunda pasada no debe modificar nada.
-        assert!(ensure_vdd_resolution(&updated, 1728, 1080).is_none());
+        assert!(ensure_vdd_resolution(&updated, 1728, 1080, 1).is_none());
+
+        // Multi-dispositivo: min_count = 2 sube el contador a 2.
+        let multi = ensure_vdd_resolution(&updated, 1728, 1080, 2).expect("should bump count");
+        assert!(multi.contains("<count>2</count>"));
+    }
+
+    #[test]
+    fn compute_layout_supports_all_positions() {
+        let base = [(0, 0, 1920, 1080)];
+        let right = compute_layout_from_rects(1728, 1080, DisplayPosition::Right, &base);
+        assert_eq!((right.virt_x, right.virt_y), (1920, 0));
+
+        let left = compute_layout_from_rects(1728, 1080, DisplayPosition::Left, &base);
+        assert_eq!((left.virt_x, left.virt_y), (-1728, 0));
+
+        let top = compute_layout_from_rects(1728, 1080, DisplayPosition::Top, &base);
+        assert_eq!((top.virt_x, top.virt_y), (0, -1080));
+
+        let bottom = compute_layout_from_rects(1728, 1080, DisplayPosition::Bottom, &base);
+        assert_eq!((bottom.virt_x, bottom.virt_y), (0, 1080));
     }
 
     #[test]
@@ -763,6 +901,7 @@ mod tests {
             device_name: r"\\.\DISPLAY9".to_string(),
             device_wide: to_wide_z(r"\\.\DISPLAY9"),
             hmonitor: 131073,
+            pos: DisplayPosition::Right,
             layout: DesktopLayout {
                 virt_x: 1920,
                 virt_y: 0,

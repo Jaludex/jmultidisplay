@@ -2,9 +2,9 @@ package com.jaludex.jmultidisplay
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
 import android.media.MediaCodec
-import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Bundle
@@ -18,7 +18,9 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.BufferedInputStream
 import java.io.DataInputStream
@@ -34,9 +36,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     companion object {
         private const val TAG = "jmultidisplay"
-        private const val HOST = "127.0.0.1"
-        private const val PORT = 27183
-        private const val MIME_AVC = "video/avc"
         private const val PING_INTERVAL_NS = 2_000_000_000L
     }
 
@@ -44,17 +43,22 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private var running = false
     @Volatile
     private var activeSocket: Socket? = null
+    @Volatile
+    private var settings = AppSettings()
     private val txQueue = ArrayBlockingQueue<ByteArray>(128)
     private var workerThread: Thread? = null
+    private var activeSurface: Surface? = null
     private var surfaceWidth = 0
     private var surfaceHeight = 0
     private lateinit var surfaceView: SurfaceView
+    private lateinit var overlayBox: LinearLayout
     private lateinit var statusOverlay: TextView
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        settings = AppPrefs.load(this)
+        applyKeepScreenOn(settings.keepScreenOn)
 
         surfaceView = SurfaceView(this).apply {
             holder.addCallback(this@MainActivity)
@@ -63,9 +67,27 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         statusOverlay = TextView(this).apply {
             text = getString(R.string.status_waiting)
             setTextColor(Color.WHITE)
-            setBackgroundColor(0xCC111827.toInt())
             textSize = 16f
-            setPadding(36, 20, 36, 20)
+        }
+        val settingsBtn = Button(this).apply {
+            text = getString(R.string.btn_settings)
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            }
+        }
+        overlayBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(0xCC111827.toInt())
+            setPadding(36, 24, 36, 20)
+            addView(statusOverlay)
+            addView(
+                settingsBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = 16 },
+            )
         }
         val root = FrameLayout(this).apply {
             addView(
@@ -76,7 +98,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 ),
             )
             addView(
-                statusOverlay,
+                overlayBox,
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -88,13 +110,35 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         enterFullscreen()
     }
 
+    override fun onResume() {
+        super.onResume()
+        val updated = AppPrefs.load(this)
+        val connChanged = updated.host != settings.host ||
+            updated.port != settings.port ||
+            updated.allowHevc != settings.allowHevc
+        settings = updated
+        applyKeepScreenOn(updated.keepScreenOn)
+        val surf = activeSurface
+        if (connChanged && surf != null && surfaceWidth > 0 && surfaceHeight > 0) {
+            startWorker(surf, surfaceWidth, surfaceHeight)
+        }
+    }
+
+    private fun applyKeepScreenOn(enable: Boolean) {
+        if (enable) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     private fun setOverlayStatus(resId: Int?) {
         runOnUiThread {
             if (resId == null) {
-                statusOverlay.visibility = View.GONE
+                overlayBox.visibility = View.GONE
             } else {
                 statusOverlay.text = getString(resId)
-                statusOverlay.visibility = View.VISIBLE
+                overlayBox.visibility = View.VISIBLE
             }
         }
     }
@@ -167,6 +211,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
+        activeSurface = holder.surface
         if (width != surfaceWidth || height != surfaceHeight || workerThread == null) {
             surfaceWidth = width
             surfaceHeight = height
@@ -176,6 +221,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         stopWorker()
+        activeSurface = null
         surfaceWidth = 0
         surfaceHeight = 0
     }
@@ -214,34 +260,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         return dpi to (refreshHz * 1000f).roundToInt()
     }
 
-    private fun queryMaxAvcDecoderSize(reqLong: Int): Pair<Int, Int> {
-        return runCatching {
-            val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-            var fallback = 0 to 0
-            for (info in list.codecInfos) {
-                if (info.isEncoder) continue
-                if (!info.supportedTypes.any { it.equals(MIME_AVC, ignoreCase = true) }) continue
-                val caps = runCatching { info.getCapabilitiesForType(MIME_AVC).videoCapabilities }.getOrNull()
-                    ?: continue
-                val rawW = caps.supportedWidths.upper
-                if (rawW <= 0) continue
-                val alignW = caps.widthAlignment.coerceAtLeast(1)
-                val targetW = reqLong.coerceIn(caps.supportedWidths.lower, rawW.coerceAtMost(2560))
-                val probeW = ((targetW / alignW) * alignW).coerceIn(caps.supportedWidths.lower, rawW)
-                val maxH = runCatching { caps.getSupportedHeightsFor(probeW).upper }.getOrDefault(0)
-                if (maxH <= 0) continue
-                val name = info.name.lowercase(Locale.US)
-                val isSoftware = name.startsWith("omx.google.") || name.startsWith("c2.android.")
-                if (!isSoftware) {
-                    Log.i(TAG, "HW AVC caps (${info.name}): ${probeW}x$maxH (raw=${rawW}x${caps.supportedHeights.upper})")
-                    return@runCatching probeW to maxH
-                }
-                if (fallback.first == 0) fallback = probeW to maxH
-            }
-            fallback
-        }.getOrDefault(0 to 0)
-    }
-
     private fun configureLowLatency(codec: MediaCodec, format: MediaFormat) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
@@ -258,6 +276,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private fun connectionLoop(surface: Surface, reqWidth: Int, reqHeight: Int) {
         while (running) {
+            val cfgPrefs = settings
             var socket: Socket? = null
             var codec: MediaCodec? = null
             var drainThread: Thread? = null
@@ -266,15 +285,28 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             try {
                 val s = Socket().apply {
                     tcpNoDelay = true
-                    connect(InetSocketAddress(HOST, PORT), 2000)
+                    connect(InetSocketAddress(cfgPrefs.host, cfgPrefs.port), 2000)
                 }
                 socket = s
                 activeSocket = s
                 txQueue.clear()
-                Log.i(TAG, "Connected to $HOST:$PORT (surface=${reqWidth}x${reqHeight})")
+                Log.i(TAG, "Connected to ${cfgPrefs.host}:${cfgPrefs.port} (surface=${reqWidth}x${reqHeight})")
 
                 val (dpi, refreshMhz) = queryDpiAndRefreshMhz()
-                val (maxCodecW, maxCodecH) = queryMaxAvcDecoderSize(maxOf(reqWidth, reqHeight))
+                val reqLong = maxOf(reqWidth, reqHeight)
+                val avcCaps = AppPrefs.queryHwDecoderCaps(AppPrefs.MIME_AVC, reqLong)
+                val hevcCaps = AppPrefs.queryHwDecoderCaps(AppPrefs.MIME_HEVC, reqLong)
+                val hevcEnabled = cfgPrefs.allowHevc && hevcCaps != null
+                val codecFlags = Protocol.CODEC_FLAG_H264 or if (hevcEnabled) Protocol.CODEC_FLAG_HEVC else 0
+                val maxCodecW = avcCaps?.maxWidth ?: hevcCaps?.maxWidth ?: 0
+                val maxCodecH = avcCaps?.maxHeight ?: hevcCaps?.maxHeight ?: 0
+                if (avcCaps != null) {
+                    Log.i(TAG, "HW AVC caps (${avcCaps.codecName}): ${avcCaps.maxWidth}x${avcCaps.maxHeight}")
+                }
+                if (hevcCaps != null) {
+                    Log.i(TAG, "HW HEVC caps (${hevcCaps.codecName}): ${hevcCaps.maxWidth}x${hevcCaps.maxHeight}")
+                }
+
                 val out = s.getOutputStream()
                 setOverlayStatus(R.string.status_connecting)
                 Protocol.writeHello(
@@ -285,6 +317,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     refreshMhz = refreshMhz,
                     maxCodecW = maxCodecW,
                     maxCodecH = maxCodecH,
+                    codecFlags = codecFlags,
                 )
 
                 val input = DataInputStream(BufferedInputStream(s.getInputStream(), 256 * 1024))
@@ -300,10 +333,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     throw IllegalArgumentException("Invalid CONFIG: $cfg")
                 }
 
+                val mime = if (cfg.codec == VideoCodec.HEVC) AppPrefs.MIME_HEVC else AppPrefs.MIME_AVC
                 // Asignar codec antes de configure() para no fugar instancias OMX si falla.
-                val decoder = MediaCodec.createDecoderByType(MIME_AVC)
+                val decoder = MediaCodec.createDecoderByType(mime)
                 codec = decoder
-                val format = MediaFormat.createVideoFormat(MIME_AVC, cfg.width, cfg.height)
+                val format = MediaFormat.createVideoFormat(mime, cfg.width, cfg.height)
                 if (cfg.rotationDeg != 0) {
                     format.setInteger(MediaFormat.KEY_ROTATION, cfg.rotationDeg)
                 }
@@ -313,7 +347,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 setOverlayStatus(null)
                 Log.i(
                     TAG,
-                    "Decoder started: ${decoder.name} (${cfg.width}x${cfg.height}, rot=${cfg.rotationDeg})",
+                    "Decoder started: ${decoder.name} (${cfg.width}x${cfg.height}, rot=${cfg.rotationDeg}, mime=$mime)",
                 )
 
                 drainThread = Thread({

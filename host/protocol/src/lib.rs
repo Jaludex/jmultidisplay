@@ -3,11 +3,34 @@ use std::fmt;
 pub const HEADER_SIZE: usize = 13;
 pub const HELLO_SIZE: usize = 16;
 pub const HELLO_EXT_SIZE: usize = 24;
+pub const HELLO_V2_SIZE: usize = 28;
 pub const CONFIG_SIZE: usize = 12;
+pub const CONFIG_V2_SIZE: usize = 16;
 pub const INPUT_SIZE: usize = 10;
+pub const CODEC_FLAG_H264: u32 = 1 << 0;
+pub const CODEC_FLAG_HEVC: u32 = 1 << 1;
 pub const MAX_FRAME_PAYLOAD: u32 = 16 * 1024 * 1024;
 const QUALITY_MAX_W: u32 = 2560;
 const QUALITY_MAX_H: u32 = 1440;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum VideoCodec {
+    H264 = 0,
+    Hevc = 1,
+}
+
+impl TryFrom<u32> for VideoCodec {
+    type Error = ProtocolError;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::H264),
+            1 => Ok(Self::Hevc),
+            other => Err(ProtocolError::UnknownVideoCodec(other)),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -52,6 +75,8 @@ pub struct HelloPayload {
     /// Límites máximos del decodificador HW del cliente (0 = desconocido, usa tope del host).
     pub max_codec_w: u32,
     pub max_codec_h: u32,
+    /// Máscara de códecs soportados por el cliente (`CODEC_FLAG_*`).
+    pub codec_flags: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +84,7 @@ pub struct ConfigPayload {
     pub width: u32,
     pub height: u32,
     pub rotation_deg: u32,
+    pub codec: VideoCodec,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +127,7 @@ pub struct InputPayload {
 pub enum ProtocolError {
     UnknownFrameType(u8),
     UnknownInputAction(u8),
+    UnknownVideoCodec(u32),
     InvalidLength { expected: usize, actual: usize },
 }
 
@@ -109,6 +136,7 @@ impl fmt::Display for ProtocolError {
         match self {
             Self::UnknownFrameType(v) => write!(f, "unknown frame type: {v}"),
             Self::UnknownInputAction(v) => write!(f, "unknown input action: {v}"),
+            Self::UnknownVideoCodec(v) => write!(f, "unknown video codec: {v}"),
             Self::InvalidLength { expected, actual } => {
                 write!(f, "invalid length: expected {expected}, got {actual}")
             }
@@ -163,20 +191,32 @@ impl HelloPayload {
         buf
     }
 
+    pub fn encode_v2(self) -> [u8; HELLO_V2_SIZE] {
+        let mut buf = [0u8; HELLO_V2_SIZE];
+        buf[0..24].copy_from_slice(&self.encode_ext());
+        buf[24..28].copy_from_slice(&self.codec_flags.to_be_bytes());
+        buf
+    }
+
     pub fn decode(buf: &[u8]) -> Result<Self, ProtocolError> {
-        if buf.len() != HELLO_SIZE && buf.len() != HELLO_EXT_SIZE {
+        if buf.len() != HELLO_SIZE && buf.len() != HELLO_EXT_SIZE && buf.len() != HELLO_V2_SIZE {
             return Err(ProtocolError::InvalidLength {
                 expected: HELLO_SIZE,
                 actual: buf.len(),
             });
         }
-        let (max_codec_w, max_codec_h) = if buf.len() == HELLO_EXT_SIZE {
+        let (max_codec_w, max_codec_h) = if buf.len() >= HELLO_EXT_SIZE {
             (
                 u32::from_be_bytes(buf[16..20].try_into().unwrap()),
                 u32::from_be_bytes(buf[20..24].try_into().unwrap()),
             )
         } else {
             (0, 0)
+        };
+        let codec_flags = if buf.len() == HELLO_V2_SIZE {
+            u32::from_be_bytes(buf[24..28].try_into().unwrap())
+        } else {
+            CODEC_FLAG_H264
         };
         Ok(Self {
             width: u32::from_be_bytes(buf[0..4].try_into().unwrap()),
@@ -185,6 +225,7 @@ impl HelloPayload {
             refresh_mhz: u32::from_be_bytes(buf[12..16].try_into().unwrap()),
             max_codec_w,
             max_codec_h,
+            codec_flags,
         })
     }
 }
@@ -198,17 +239,30 @@ impl ConfigPayload {
         buf
     }
 
+    pub fn encode_v2(self) -> [u8; CONFIG_V2_SIZE] {
+        let mut buf = [0u8; CONFIG_V2_SIZE];
+        buf[0..12].copy_from_slice(&self.encode());
+        buf[12..16].copy_from_slice(&(self.codec as u32).to_be_bytes());
+        buf
+    }
+
     pub fn decode(buf: &[u8]) -> Result<Self, ProtocolError> {
-        if buf.len() != CONFIG_SIZE {
+        if buf.len() != CONFIG_SIZE && buf.len() != CONFIG_V2_SIZE {
             return Err(ProtocolError::InvalidLength {
                 expected: CONFIG_SIZE,
                 actual: buf.len(),
             });
         }
+        let codec = if buf.len() == CONFIG_V2_SIZE {
+            VideoCodec::try_from(u32::from_be_bytes(buf[12..16].try_into().unwrap()))?
+        } else {
+            VideoCodec::H264
+        };
         Ok(Self {
             width: u32::from_be_bytes(buf[0..4].try_into().unwrap()),
             height: u32::from_be_bytes(buf[4..8].try_into().unwrap()),
             rotation_deg: u32::from_be_bytes(buf[8..12].try_into().unwrap()),
+            codec,
         })
     }
 }
@@ -278,6 +332,7 @@ pub fn plan_display(hello: HelloPayload, max_enc_w: u32, max_enc_h: u32) -> Disp
                 width: enc_w,
                 height: enc_h,
                 rotation_deg: 0,
+                codec: VideoCodec::H264,
             },
         }
     } else {
@@ -289,6 +344,7 @@ pub fn plan_display(hello: HelloPayload, max_enc_w: u32, max_enc_h: u32) -> Disp
                 width: virt_h,
                 height: virt_w,
                 rotation_deg: 90,
+                codec: VideoCodec::H264,
             },
         }
     }
@@ -327,6 +383,7 @@ mod tests {
             refresh_mhz: 60000,
             max_codec_w: 0,
             max_codec_h: 0,
+            codec_flags: CODEC_FLAG_H264,
         };
 
         let mut encoded = Vec::with_capacity(HEADER_SIZE + HELLO_SIZE);
@@ -349,6 +406,7 @@ mod tests {
             width: 1728,
             height: 1080,
             rotation_deg: 90,
+            codec: VideoCodec::H264,
         };
 
         let mut encoded = Vec::with_capacity(HEADER_SIZE + CONFIG_SIZE);
@@ -393,6 +451,7 @@ mod tests {
                 refresh_mhz: 60000,
                 max_codec_w: 0,
                 max_codec_h: 0,
+                codec_flags: CODEC_FLAG_H264,
             },
             1920,
             1080,
@@ -402,7 +461,12 @@ mod tests {
             DisplayPlan {
                 virtual_width: 1728,
                 virtual_height: 1080,
-                config: ConfigPayload { width: 1728, height: 1080, rotation_deg: 0 },
+                config: ConfigPayload {
+                    width: 1728,
+                    height: 1080,
+                    rotation_deg: 0,
+                    codec: VideoCodec::H264,
+                },
             }
         );
 
@@ -414,6 +478,7 @@ mod tests {
                 refresh_mhz: 60000,
                 max_codec_w: 0,
                 max_codec_h: 0,
+                codec_flags: CODEC_FLAG_H264,
             },
             1920,
             1080,
@@ -423,7 +488,12 @@ mod tests {
             DisplayPlan {
                 virtual_width: 1080,
                 virtual_height: 1728,
-                config: ConfigPayload { width: 1728, height: 1080, rotation_deg: 90 },
+                config: ConfigPayload {
+                    width: 1728,
+                    height: 1080,
+                    rotation_deg: 90,
+                    codec: VideoCodec::H264,
+                },
             }
         );
     }
@@ -437,6 +507,7 @@ mod tests {
             refresh_mhz: 120000,
             max_codec_w: 4096,
             max_codec_h: 2160,
+            codec_flags: CODEC_FLAG_H264,
         };
         let raw = poco.encode_ext();
         assert_eq!(HelloPayload::decode(&raw), Ok(poco));
@@ -459,9 +530,34 @@ mod tests {
             refresh_mhz: 59800,
             max_codec_w: 2048,
             max_codec_h: 1088,
+            codec_flags: CODEC_FLAG_H264,
         };
         let fire_plan = plan_display(fire, 1920, 1080);
         assert!(fire_plan.config.width <= 2048 && fire_plan.config.height <= 1088);
+    }
+
+    #[test]
+    fn hello_v2_and_config_v2_hevc_roundtrip() {
+        let hello = HelloPayload {
+            width: 2400,
+            height: 1080,
+            dpi: 395,
+            refresh_mhz: 120000,
+            max_codec_w: 4096,
+            max_codec_h: 2160,
+            codec_flags: CODEC_FLAG_H264 | CODEC_FLAG_HEVC,
+        };
+        let raw_h = hello.encode_v2();
+        assert_eq!(HelloPayload::decode(&raw_h), Ok(hello));
+
+        let cfg = ConfigPayload {
+            width: 2400,
+            height: 1080,
+            rotation_deg: 0,
+            codec: VideoCodec::Hevc,
+        };
+        let raw_c = cfg.encode_v2();
+        assert_eq!(ConfigPayload::decode(&raw_c), Ok(cfg));
     }
 
     #[test]
