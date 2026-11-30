@@ -8,6 +8,8 @@ mod platform_windows;
 #[cfg(target_os = "windows")]
 use platform_windows as platform;
 
+mod gui;
+
 use std::env;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -24,18 +26,27 @@ use protocol::{
     plan_display,
 };
 
-use platform::{InputInjector, InputMode, VirtualDisplay};
+pub use platform::{InputInjector, InputMode, VirtualDisplay};
 
-static STOP: AtomicBool = AtomicBool::new(false);
+static GLOBAL_STOP: AtomicBool = AtomicBool::new(false);
+
+pub type StatusCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SourceMode {
+pub enum SourceMode {
     Native,
     Test,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum EncoderChoice {
+pub enum OrientationLock {
+    Auto,
+    Landscape,
+    Portrait,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EncoderChoice {
     Auto,
     Nvenc,
     Vaapi,
@@ -46,13 +57,13 @@ enum EncoderChoice {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct ResolvedEncoder {
-    factory: &'static str,
-    kind: EncoderKind,
+pub struct ResolvedEncoder {
+    pub factory: &'static str,
+    pub kind: EncoderKind,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum EncoderKind {
+pub enum EncoderKind {
     Nvenc,
     Vaapi,
     Qsv,
@@ -62,14 +73,14 @@ enum EncoderKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PerfMode {
+pub enum PerfMode {
     Quality,
     Balanced,
     Performance,
 }
 
 impl PerfMode {
-    fn params(self) -> (u32, u32, u32, u32) {
+    pub fn params(self) -> (u32, u32, u32, u32) {
         // (max_enc_w, max_enc_h, default_bitrate_kbps, keepalive_ms)
         match self {
             Self::Quality => (1920, 1080, 20000, 16),
@@ -78,7 +89,7 @@ impl PerfMode {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Quality => "quality",
             Self::Balanced => "balanced",
@@ -87,33 +98,52 @@ impl PerfMode {
     }
 }
 
-struct CliArgs {
-    host: String,
-    port: u16,
-    source: SourceMode,
-    encoder: EncoderChoice,
-    mode: PerfMode,
-    input_mode: InputMode,
-    bitrate_override: Option<u32>,
+#[derive(Clone)]
+pub struct HostConfig {
+    pub host: String,
+    pub port: u16,
+    pub source: SourceMode,
+    pub encoder: EncoderChoice,
+    pub mode: PerfMode,
+    pub orientation: OrientationLock,
+    pub input_mode: InputMode,
+    pub bitrate_override: Option<u32>,
 }
 
-fn parse_args() -> Result<CliArgs, String> {
-    let mut cfg = CliArgs {
-        host: "127.0.0.1".to_string(),
-        port: 27183,
-        source: SourceMode::Native,
-        encoder: EncoderChoice::Auto,
-        mode: PerfMode::Quality,
-        input_mode: InputMode::Touch,
-        bitrate_override: None,
-    };
+impl Default for HostConfig {
+    fn default() -> Self {
+        Self {
+            host: "127.0.0.1".to_string(),
+            port: 27183,
+            source: SourceMode::Native,
+            encoder: EncoderChoice::Auto,
+            mode: PerfMode::Quality,
+            orientation: OrientationLock::Auto,
+            input_mode: InputMode::Touch,
+            bitrate_override: None,
+        }
+    }
+}
+
+struct ParsedArgs {
+    cfg: HostConfig,
+    force_cli: bool,
+}
+
+fn parse_args() -> Result<ParsedArgs, String> {
+    let mut cfg = HostConfig::default();
+    let mut force_cli = false;
     let mut args = env::args().skip(1);
     while let Some(flag) = args.next() {
         let next = |args: &mut dyn Iterator<Item = String>, name: &str| -> Result<String, String> {
             args.next().ok_or_else(|| format!("falta valor para {name}"))
         };
         match flag.as_str() {
-            "--host" => cfg.host = next(&mut args, "--host")?,
+            "--cli" => force_cli = true,
+            "--host" => {
+                cfg.host = next(&mut args, "--host")?;
+                force_cli = true;
+            }
             "--port" => {
                 cfg.port = next(&mut args, "--port")?
                     .parse()
@@ -125,49 +155,67 @@ fn parse_args() -> Result<CliArgs, String> {
                     .map_err(|_| "bitrate inválido".to_string())?;
                 cfg.bitrate_override = Some(kbps);
             }
-            "--mode" => match next(&mut args, "--mode")?.as_str() {
-                "quality" => cfg.mode = PerfMode::Quality,
-                "balanced" => cfg.mode = PerfMode::Balanced,
-                "performance" => cfg.mode = PerfMode::Performance,
-                other => return Err(format!("modo desconocido: {other} (usa quality|balanced|performance)")),
+            "--mode" => {
+                force_cli = true;
+                match next(&mut args, "--mode")?.as_str() {
+                    "quality" => cfg.mode = PerfMode::Quality,
+                    "balanced" => cfg.mode = PerfMode::Balanced,
+                    "performance" => cfg.mode = PerfMode::Performance,
+                    other => {
+                        return Err(format!(
+                            "modo desconocido: {other} (usa quality|balanced|performance)"
+                        ));
+                    }
+                }
+            }
+            "--orientation" => match next(&mut args, "--orientation")?.as_str() {
+                "auto" => cfg.orientation = OrientationLock::Auto,
+                "landscape" => cfg.orientation = OrientationLock::Landscape,
+                "portrait" => cfg.orientation = OrientationLock::Portrait,
+                other => return Err(format!("orientación desconocida: {other}")),
             },
-            "--input" => match next(&mut args, "--input")?.as_str() {
-                "touch" => cfg.input_mode = InputMode::Touch,
-                "pointer" => cfg.input_mode = InputMode::Pointer,
-                other => return Err(format!("input desconocido: {other} (usa touch|pointer)")),
-            },
-            "--source" => match next(&mut args, "--source")?.as_str() {
-                "kde" | "native" => cfg.source = SourceMode::Native,
-                "test" => cfg.source = SourceMode::Test,
-                other => return Err(format!("source desconocido: {other}")),
-            },
-            "--encoder" => match next(&mut args, "--encoder")?.as_str() {
-                "auto" => cfg.encoder = EncoderChoice::Auto,
-                "nvenc" => cfg.encoder = EncoderChoice::Nvenc,
-                "vaapi" => cfg.encoder = EncoderChoice::Vaapi,
-                "qsv" => cfg.encoder = EncoderChoice::Qsv,
-                "amf" => cfg.encoder = EncoderChoice::Amf,
-                "mf" => cfg.encoder = EncoderChoice::Mf,
-                "openh264" => cfg.encoder = EncoderChoice::Openh264,
-                other => return Err(format!("encoder desconocido: {other}")),
-            },
+            "--input" => {
+                force_cli = true;
+                match next(&mut args, "--input")?.as_str() {
+                    "touch" => cfg.input_mode = InputMode::Touch,
+                    "pointer" => cfg.input_mode = InputMode::Pointer,
+                    other => return Err(format!("input desconocido: {other} (usa touch|pointer)")),
+                }
+            }
+            "--source" => {
+                force_cli = true;
+                match next(&mut args, "--source")?.as_str() {
+                    "kde" | "native" => cfg.source = SourceMode::Native,
+                    "test" => cfg.source = SourceMode::Test,
+                    other => return Err(format!("source desconocido: {other}")),
+                }
+            }
+            "--encoder" => {
+                force_cli = true;
+                match next(&mut args, "--encoder")?.as_str() {
+                    "auto" => cfg.encoder = EncoderChoice::Auto,
+                    "nvenc" => cfg.encoder = EncoderChoice::Nvenc,
+                    "vaapi" => cfg.encoder = EncoderChoice::Vaapi,
+                    "qsv" => cfg.encoder = EncoderChoice::Qsv,
+                    "amf" => cfg.encoder = EncoderChoice::Amf,
+                    "mf" => cfg.encoder = EncoderChoice::Mf,
+                    "openh264" => cfg.encoder = EncoderChoice::Openh264,
+                    other => return Err(format!("encoder desconocido: {other}")),
+                }
+            }
             "-h" | "--help" => {
                 println!(
-                    "Uso: jmultidisplay-host [--mode quality|balanced|performance] [--input touch|pointer] [--encoder auto|nvenc|vaapi|qsv|amf|mf|openh264] [--bitrate <kbps>] [--source native|test] [--host 127.0.0.1] [--port 27183]"
+                    "Uso: jmultidisplay-host [--cli] [--mode quality|balanced|performance] [--orientation auto|landscape|portrait] [--input touch|pointer] [--encoder auto|nvenc|vaapi|qsv|amf|mf|openh264] [--bitrate <kbps>] [--source native|test] [--host 127.0.0.1] [--port 27183]"
                 );
                 std::process::exit(0);
             }
             other => return Err(format!("argumento desconocido: {other}")),
         }
     }
-    Ok(cfg)
+    Ok(ParsedArgs { cfg, force_cli })
 }
 
-fn has_gst_factory(name: &str) -> bool {
-    gst::ElementFactory::find(name).is_some()
-}
-
-fn resolve_encoder(choice: EncoderChoice) -> Result<ResolvedEncoder, String> {
+pub fn resolve_encoder(choice: EncoderChoice) -> Result<ResolvedEncoder, String> {
     let candidates: &[(&str, EncoderKind)] = match choice {
         EncoderChoice::Auto => &[
             ("nvh264enc", EncoderKind::Nvenc),
@@ -187,11 +235,29 @@ fn resolve_encoder(choice: EncoderChoice) -> Result<ResolvedEncoder, String> {
     };
 
     for &(factory, kind) in candidates {
-        if has_gst_factory(factory) {
+        if gst::ElementFactory::find(factory).is_some() {
             return Ok(ResolvedEncoder { factory, kind });
         }
     }
     Err("no hay ningún codificador H.264 disponible en GStreamer".to_string())
+}
+
+fn apply_orientation_lock(mut hello: HelloPayload, lock: OrientationLock) -> HelloPayload {
+    match lock {
+        OrientationLock::Auto => hello,
+        OrientationLock::Landscape => {
+            if hello.width < hello.height {
+                std::mem::swap(&mut hello.width, &mut hello.height);
+            }
+            hello
+        }
+        OrientationLock::Portrait => {
+            if hello.width > hello.height {
+                std::mem::swap(&mut hello.width, &mut hello.height);
+            }
+            hello
+        }
+    }
 }
 
 fn build_pipeline_desc(
@@ -296,7 +362,17 @@ fn read_frame(stream: &mut TcpStream) -> std::io::Result<(FrameHeader, Vec<u8>)>
     Ok((header, payload))
 }
 
-fn handle_client(mut reader: TcpStream, cfg: &CliArgs, enc: ResolvedEncoder) -> Result<(), String> {
+fn is_stopped(session_stop: &AtomicBool) -> bool {
+    GLOBAL_STOP.load(Ordering::Relaxed) || session_stop.load(Ordering::Relaxed)
+}
+
+fn handle_client(
+    mut reader: TcpStream,
+    cfg: &HostConfig,
+    enc: ResolvedEncoder,
+    session_stop: &Arc<AtomicBool>,
+    on_status: &StatusCallback,
+) -> Result<(), String> {
     let _ = reader.set_nodelay(true);
     let _ = reader.set_read_timeout(Some(Duration::from_secs(5)));
 
@@ -304,10 +380,19 @@ fn handle_client(mut reader: TcpStream, cfg: &CliArgs, enc: ResolvedEncoder) -> 
     if hdr.frame_type != FrameType::Hello {
         return Err(format!("primer mensaje inesperado: {:?}", hdr.frame_type));
     }
-    let hello = HelloPayload::decode(&payload).map_err(|e| format!("HELLO inválido: {e}"))?;
+    let raw_hello = HelloPayload::decode(&payload).map_err(|e| format!("HELLO inválido: {e}"))?;
+    let hello = apply_orientation_lock(raw_hello, cfg.orientation);
     let (max_w, max_h, default_bitrate, keepalive_ms) = cfg.mode.params();
     let bitrate_kbps = cfg.bitrate_override.unwrap_or(default_bitrate);
     let plan = plan_display(hello, max_w, max_h);
+
+    let msg = format!(
+        "Transmitiendo {}x{} ({}) · {}",
+        plan.virtual_width,
+        plan.virtual_height,
+        if plan.config.rotation_deg == 90 { "vertical" } else { "horizontal" },
+        enc.factory
+    );
     println!(
         "HELLO: {}x{} @ {:.2} Hz, {} dpi [modo={}, enc={}] -> monitor {}x{}, stream {}x{} (rot={}°, {} kbps)",
         hello.width,
@@ -323,6 +408,7 @@ fn handle_client(mut reader: TcpStream, cfg: &CliArgs, enc: ResolvedEncoder) -> 
         plan.config.rotation_deg,
         bitrate_kbps
     );
+    on_status(&msg, "Conectando monitor virtual...");
 
     let writer = Arc::new(Mutex::new(
         reader
@@ -392,13 +478,16 @@ fn handle_client(mut reader: TcpStream, cfg: &CliArgs, enc: ResolvedEncoder) -> 
     let writer_cb = Arc::clone(&writer);
     let dead = Arc::new(AtomicBool::new(false));
     let dead_cb = Arc::clone(&dead);
+    let stop_cb = Arc::clone(session_stop);
+    let status_cb = Arc::clone(on_status);
+    let msg_cb = msg.clone();
     let stats = Arc::new(Mutex::new((0u64, 0u64, Instant::now())));
     let stats_cb = Arc::clone(&stats);
 
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |appsink| {
-                if dead_cb.load(Ordering::Relaxed) || STOP.load(Ordering::Relaxed) {
+                if dead_cb.load(Ordering::Relaxed) || is_stopped(&stop_cb) {
                     return Err(gst::FlowError::Eos);
                 }
                 let sample = appsink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
@@ -419,7 +508,9 @@ fn handle_client(mut reader: TcpStream, cfg: &CliArgs, enc: ResolvedEncoder) -> 
                 if elapsed >= 2.0 {
                     let fps = st.0 as f64 / elapsed;
                     let kbps = (st.1 as f64 * 8.0) / (elapsed * 1000.0);
-                    println!("TX: {fps:.1} fps | {kbps:.0} kbps");
+                    let tel = format!("{fps:.1} fps | {kbps:.0} kbps");
+                    println!("TX: {tel}");
+                    status_cb(&msg_cb, &tel);
                     st.0 = 0;
                     st.1 = 0;
                     st.2 = Instant::now();
@@ -443,7 +534,7 @@ fn handle_client(mut reader: TcpStream, cfg: &CliArgs, enc: ResolvedEncoder) -> 
     let _ = reader.set_read_timeout(Some(Duration::from_millis(200)));
     let bus = pipeline.bus();
 
-    while !STOP.load(Ordering::Relaxed) && !dead.load(Ordering::Relaxed) {
+    while !is_stopped(session_stop) && !dead.load(Ordering::Relaxed) {
         if let Some(ref b) = bus {
             while let Some(msg) = b.pop() {
                 if let gst::MessageView::Error(err) = msg.view() {
@@ -482,46 +573,28 @@ fn handle_client(mut reader: TcpStream, cfg: &CliArgs, enc: ResolvedEncoder) -> 
     Ok(())
 }
 
-fn main() {
-    let cfg = match parse_args() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Error: {e}");
-            std::process::exit(1);
-        }
-    };
-
-    platform::install_signal_handlers(&STOP);
-    if let Err(e) = gst::init() {
-        eprintln!("Error inicializando GStreamer: {e}");
-        std::process::exit(1);
-    }
-
-    let enc = match resolve_encoder(cfg.encoder) {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("Error: {e}");
-            std::process::exit(1);
-        }
-    };
-
+pub fn run_server(
+    cfg: HostConfig,
+    session_stop: Arc<AtomicBool>,
+    on_status: StatusCallback,
+) -> Result<(), String> {
+    let enc = resolve_encoder(cfg.encoder)?;
     let addr = format!("{}:{}", cfg.host, cfg.port);
-    let listener = match TcpListener::bind(&addr) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("No se pudo escuchar en {addr}: {e}");
-            std::process::exit(1);
-        }
-    };
+    let listener = TcpListener::bind(&addr).map_err(|e| format!("No se pudo escuchar en {addr}: {e}"))?;
     let _ = listener.set_nonblocking(true);
+    let wait_msg = format!("Esperando dispositivo en {addr} ({})", enc.factory);
     println!("Escuchando TCP en {addr} (modo={}, encoder={})", cfg.mode.as_str(), enc.factory);
+    on_status(&wait_msg, "0.0 fps | 0 kbps");
 
-    while !STOP.load(Ordering::Relaxed) {
+    while !is_stopped(&session_stop) {
         match listener.accept() {
             Ok((stream, peer)) => {
                 println!("Cliente conectado desde {peer}");
-                if let Err(e) = handle_client(stream, &cfg, enc) {
+                if let Err(e) = handle_client(stream, &cfg, enc, &session_stop, &on_status) {
                     eprintln!("Sesión finalizada con error: {e}");
+                    on_status(&format!("Error de sesión: {e}"), "0.0 fps | 0 kbps");
+                } else if !is_stopped(&session_stop) {
+                    on_status(&wait_msg, "0.0 fps | 0 kbps");
                 }
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
@@ -533,5 +606,48 @@ fn main() {
             }
         }
     }
+    on_status("Detenido", "0.0 fps | 0 kbps");
     println!("Host detenido limpiamente");
+    Ok(())
+}
+
+fn has_gui_session() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        true
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        env::var_os("WAYLAND_DISPLAY").is_some() || env::var_os("DISPLAY").is_some()
+    }
+}
+
+fn main() {
+    let parsed = match parse_args() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    platform::install_signal_handlers(&GLOBAL_STOP);
+    if let Err(e) = gst::init() {
+        eprintln!("Error inicializando GStreamer: {e}");
+        std::process::exit(1);
+    }
+
+    if !parsed.force_cli && has_gui_session() {
+        if let Err(e) = gui::run_gui(parsed.cfg, &GLOBAL_STOP) {
+            eprintln!("Error en interfaz gráfica: {e}");
+            std::process::exit(1);
+        }
+    } else {
+        let stop = Arc::new(AtomicBool::new(false));
+        let noop: StatusCallback = Arc::new(|_, _| {});
+        if let Err(e) = run_server(parsed.cfg, stop, noop) {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+    }
 }
