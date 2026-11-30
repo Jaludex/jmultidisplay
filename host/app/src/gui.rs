@@ -5,23 +5,220 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::platform::InputMode;
 use crate::{EncoderChoice, HostConfig, OrientationLock, PerfMode, StatusCallback, run_server};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Lang {
+    Es,
+    En,
+}
+
+impl Lang {
+    fn detect() -> Self {
+        for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = env::var(var) {
+                if let Some(l) = Self::from_locale(&val) {
+                    return l;
+                }
+            }
+        }
+        Self::Es
+    }
+
+    fn from_locale(locale: &str) -> Option<Self> {
+        let lower = locale.trim().to_ascii_lowercase();
+        if lower.is_empty() || lower == "c" || lower == "posix" {
+            return None;
+        }
+        if lower.starts_with("es") {
+            Some(Self::Es)
+        } else {
+            Some(Self::En)
+        }
+    }
+
+    fn from_index(idx: i32) -> Self {
+        if idx == 1 { Self::En } else { Self::Es }
+    }
+
+    fn index(self) -> i32 {
+        match self {
+            Self::Es => 0,
+            Self::En => 1,
+        }
+    }
+}
+
+struct Strings {
+    window_title: &'static str,
+    subtitle: &'static str,
+    badge_running: &'static str,
+    badge_stopped: &'static str,
+    sec_usb: &'static str,
+    btn_refresh: &'static str,
+    btn_connect: &'static str,
+    sec_config: &'static str,
+    lbl_mode: &'static str,
+    lbl_orientation: &'static str,
+    lbl_input: &'static str,
+    lbl_encoder: &'static str,
+    lbl_bitrate: &'static str,
+    bitrate_placeholder: &'static str,
+    sec_status: &'static str,
+    lbl_telemetry: &'static str,
+    btn_start: &'static str,
+    btn_stop: &'static str,
+    btn_tray: &'static str,
+    btn_quit: &'static str,
+    stopped: &'static str,
+    preparing_usb: &'static str,
+    no_usb: &'static str,
+    no_auth_usb: &'static str,
+    usb_ready: &'static str,
+    usb_unauth: &'static str,
+    tray_toggle_win: &'static str,
+    tray_toggle_srv: &'static str,
+    tray_quit: &'static str,
+    modes: [&'static str; 3],
+    orientations: [&'static str; 3],
+    inputs: [&'static str; 2],
+    encoders: [&'static str; 7],
+}
+
+fn tr(lang: Lang) -> &'static Strings {
+    match lang {
+        Lang::Es => &Strings {
+            window_title: "jmultidisplay — Pantalla secundaria USB",
+            subtitle: "Extensor de pantalla de baja latencia por USB",
+            badge_running: "ACTIVO",
+            badge_stopped: "DETENIDO",
+            sec_usb: "Dispositivos USB (ADB)",
+            btn_refresh: "Refrescar USB",
+            btn_connect: "Conectar USB ahora",
+            sec_config: "Configuración",
+            lbl_mode: "Modo:",
+            lbl_orientation: "Orientación:",
+            lbl_input: "Entrada táctil:",
+            lbl_encoder: "Codificador:",
+            lbl_bitrate: "Bitrate (kbps):",
+            bitrate_placeholder: "Automático según modo",
+            sec_status: "Estado y telemetría",
+            lbl_telemetry: "Telemetría:",
+            btn_start: "Iniciar transmisión",
+            btn_stop: "Detener transmisión",
+            btn_tray: "Ocultar",
+            btn_quit: "Salir",
+            stopped: "Detenido",
+            preparing_usb: "Preparando conexión USB...",
+            no_usb: "Ningún dispositivo detectado. Conecta Android por USB con Depuración USB.",
+            no_auth_usb: "Ningún dispositivo autorizado por ADB.",
+            usb_ready: "listo",
+            usb_unauth: "acepta el diálogo en pantalla",
+            tray_toggle_win: "Mostrar / Ocultar ventana",
+            tray_toggle_srv: "Iniciar / Detener transmisión",
+            tray_quit: "Salir",
+            modes: [
+                "Calidad (hasta 1440p · 20 Mbps · 60 fps)",
+                "Equilibrado (900p · 12 Mbps · 60 fps)",
+                "Rendimiento (720p · 8 Mbps · 60+ fps)",
+            ],
+            orientations: [
+                "Automática (según tablet)",
+                "Horizontal (apaisado)",
+                "Vertical (retrato)",
+            ],
+            inputs: [
+                "Pantalla táctil nativa (Multitáctil)",
+                "Ratón / Puntero absoluto",
+            ],
+            encoders: [
+                "Automático (GPU)",
+                "NVIDIA NVENC",
+                "VA-API (Intel/AMD)",
+                "Intel QuickSync",
+                "AMD AMF (Windows)",
+                "Media Foundation (Windows)",
+                "OpenH264 (CPU)",
+            ],
+        },
+        Lang::En => &Strings {
+            window_title: "jmultidisplay — USB Secondary Display",
+            subtitle: "Low-latency USB display extender",
+            badge_running: "ACTIVE",
+            badge_stopped: "STOPPED",
+            sec_usb: "USB Devices (ADB)",
+            btn_refresh: "Refresh USB",
+            btn_connect: "Connect USB now",
+            sec_config: "Configuration",
+            lbl_mode: "Mode:",
+            lbl_orientation: "Orientation:",
+            lbl_input: "Touch input:",
+            lbl_encoder: "Encoder:",
+            lbl_bitrate: "Bitrate (kbps):",
+            bitrate_placeholder: "Auto by mode",
+            sec_status: "Status & telemetry",
+            lbl_telemetry: "Telemetry:",
+            btn_start: "Start streaming",
+            btn_stop: "Stop streaming",
+            btn_tray: "Hide",
+            btn_quit: "Quit",
+            stopped: "Stopped",
+            preparing_usb: "Preparing USB connection...",
+            no_usb: "No device detected. Connect Android over USB with USB Debugging enabled.",
+            no_auth_usb: "No authorized ADB device found.",
+            usb_ready: "ready",
+            usb_unauth: "accept the prompt on device",
+            tray_toggle_win: "Show / Hide window",
+            tray_toggle_srv: "Start / Stop streaming",
+            tray_quit: "Quit",
+            modes: [
+                "Quality (up to 1440p · 20 Mbps · 60 fps)",
+                "Balanced (900p · 12 Mbps · 60 fps)",
+                "Performance (720p · 8 Mbps · 60+ fps)",
+            ],
+            orientations: [
+                "Auto (follow device)",
+                "Landscape",
+                "Portrait",
+            ],
+            inputs: [
+                "Native touchscreen (Multitouch)",
+                "Mouse / Absolute pointer",
+            ],
+            encoders: [
+                "Auto (GPU)",
+                "NVIDIA NVENC",
+                "VA-API (Intel/AMD)",
+                "Intel QuickSync",
+                "AMD AMF (Windows)",
+                "Media Foundation (Windows)",
+                "OpenH264 (CPU)",
+            ],
+        },
+    }
+}
+
+fn str_model(items: &[&str]) -> ModelRc<SharedString> {
+    let vec: Vec<SharedString> = items.iter().map(|&s| SharedString::from(s)).collect();
+    ModelRc::new(VecModel::from(vec))
+}
 
 slint::slint! {
     #[edition = "1.19"]
     import { Button, ComboBox, LineEdit, VerticalBox, HorizontalBox, GroupBox } from "std-widgets.slint";
 
     export component MainWindow inherits Window {
-        title: "jmultidisplay — Pantalla secundaria USB";
-        preferred-width: 480px;
-        preferred-height: 500px;
+        title: root.t-window-title;
+        preferred-width: 520px;
+        preferred-height: 560px;
 
         in-out property <bool> server-running: false;
-        in-out property <string> usb-devices: "Buscando dispositivos Android...";
-        in-out property <string> status-text: "Detenido";
+        in-out property <int> lang-index: 0;
+        in-out property <string> usb-devices: "";
+        in-out property <string> status-text: "";
         in-out property <string> telemetry-text: "0.0 fps | 0 kbps";
         in-out property <int> mode-index: 0;
         in-out property <int> orientation-index: 0;
@@ -29,6 +226,33 @@ slint::slint! {
         in-out property <int> encoder-index: 0;
         in-out property <string> bitrate-text: "";
 
+        // Traducciones dinámicas
+        in-out property <string> t-window-title: "jmultidisplay";
+        in-out property <string> t-subtitle: "";
+        in-out property <string> t-badge-running: "ACTIVE";
+        in-out property <string> t-badge-stopped: "STOPPED";
+        in-out property <string> t-sec-usb: "USB";
+        in-out property <string> t-btn-refresh: "Refresh";
+        in-out property <string> t-btn-connect: "Connect";
+        in-out property <string> t-sec-config: "Config";
+        in-out property <string> t-lbl-mode: "Mode:";
+        in-out property <string> t-lbl-orientation: "Orientation:";
+        in-out property <string> t-lbl-input: "Input:";
+        in-out property <string> t-lbl-encoder: "Encoder:";
+        in-out property <string> t-lbl-bitrate: "Bitrate:";
+        in-out property <string> t-bitrate-placeholder: "";
+        in-out property <string> t-sec-status: "Status";
+        in-out property <string> t-lbl-telemetry: "Telemetry:";
+        in-out property <string> t-btn-start: "Start";
+        in-out property <string> t-btn-stop: "Stop";
+        in-out property <string> t-btn-tray: "Hide";
+        in-out property <string> t-btn-quit: "Quit";
+        in-out property <[string]> m-modes: [];
+        in-out property <[string]> m-orientations: [];
+        in-out property <[string]> m-inputs: [];
+        in-out property <[string]> m-encoders: [];
+
+        callback lang-changed(int);
         callback refresh-usb();
         callback prepare-usb();
         callback toggle-server();
@@ -36,11 +260,50 @@ slint::slint! {
         callback quit-app();
 
         VerticalBox {
-            padding: 14px;
-            spacing: 10px;
+            padding: 16px;
+            spacing: 12px;
+
+            // Cabecera con insignia de estado y selector de idioma
+            HorizontalBox {
+                spacing: 10px;
+                VerticalLayout {
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: "jmultidisplay";
+                        font-size: 18px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: root.t-subtitle;
+                        font-size: 12px;
+                        opacity: 0.72;
+                    }
+                }
+                Rectangle {
+                    border-radius: 10px;
+                    background: root.server-running ? #16a34a : #64748b;
+                    height: 24px;
+                    min-width: 82px;
+                    Text {
+                        text: root.server-running ? root.t-badge-running : root.t-badge-stopped;
+                        color: #ffffff;
+                        font-size: 11px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                ComboBox {
+                    model: ["ES", "EN"];
+                    current-index <=> root.lang-index;
+                    width: 66px;
+                    selected => { root.lang-changed(root.lang-index); }
+                }
+            }
 
             GroupBox {
-                title: "Dispositivos USB (ADB)";
+                title: root.t-sec-usb;
                 VerticalBox {
                     spacing: 6px;
                     Text {
@@ -50,11 +313,11 @@ slint::slint! {
                     HorizontalBox {
                         spacing: 8px;
                         Button {
-                            text: "Refrescar USB";
+                            text: root.t-btn-refresh;
                             clicked => { root.refresh-usb(); }
                         }
                         Button {
-                            text: "Conectar USB ahora";
+                            text: root.t-btn-connect;
                             clicked => { root.prepare-usb(); }
                         }
                     }
@@ -62,63 +325,46 @@ slint::slint! {
             }
 
             GroupBox {
-                title: "Configuración";
+                title: root.t-sec-config;
                 VerticalBox {
                     spacing: 8px;
                     HorizontalBox {
-                        Text { text: "Modo:"; vertical-alignment: center; min-width: 110px; }
+                        Text { text: root.t-lbl-mode; vertical-alignment: center; min-width: 115px; }
                         ComboBox {
-                            model: [
-                                "Calidad (1080p · 20 Mbps · 60 fps)",
-                                "Equilibrado (900p · 12 Mbps · 60 fps)",
-                                "Rendimiento (720p · 8 Mbps · 60+ fps)",
-                            ];
+                            model: root.m-modes;
                             current-index <=> root.mode-index;
                             enabled: !root.server-running;
                         }
                     }
                     HorizontalBox {
-                        Text { text: "Orientación:"; vertical-alignment: center; min-width: 110px; }
+                        Text { text: root.t-lbl-orientation; vertical-alignment: center; min-width: 115px; }
                         ComboBox {
-                            model: [
-                                "Automática (según tablet)",
-                                "Horizontal (apaisado)",
-                                "Vertical (retrato)",
-                            ];
+                            model: root.m-orientations;
                             current-index <=> root.orientation-index;
                             enabled: !root.server-running;
                         }
                     }
                     HorizontalBox {
-                        Text { text: "Entrada táctil:"; vertical-alignment: center; min-width: 110px; }
+                        Text { text: root.t-lbl-input; vertical-alignment: center; min-width: 115px; }
                         ComboBox {
-                            model: [
-                                "Pantalla táctil nativa (Multitáctil)",
-                                "Ratón / Puntero absoluto",
-                            ];
+                            model: root.m-inputs;
                             current-index <=> root.input-index;
                             enabled: !root.server-running;
                         }
                     }
                     HorizontalBox {
-                        Text { text: "Codificador:"; vertical-alignment: center; min-width: 110px; }
+                        Text { text: root.t-lbl-encoder; vertical-alignment: center; min-width: 115px; }
                         ComboBox {
-                            model: [
-                                "Automático (GPU)",
-                                "NVIDIA NVENC",
-                                "VA-API (Intel/AMD)",
-                                "Intel QuickSync",
-                                "OpenH264 (CPU)",
-                            ];
+                            model: root.m-encoders;
                             current-index <=> root.encoder-index;
                             enabled: !root.server-running;
                         }
                     }
                     HorizontalBox {
-                        Text { text: "Bitrate (kbps):"; vertical-alignment: center; min-width: 110px; }
+                        Text { text: root.t-lbl-bitrate; vertical-alignment: center; min-width: 115px; }
                         LineEdit {
                             text <=> root.bitrate-text;
-                            placeholder-text: "Automático según modo";
+                            placeholder-text: root.t-bitrate-placeholder;
                             enabled: !root.server-running;
                         }
                     }
@@ -126,7 +372,7 @@ slint::slint! {
             }
 
             GroupBox {
-                title: "Estado";
+                title: root.t-sec-status;
                 VerticalBox {
                     spacing: 4px;
                     Text {
@@ -134,7 +380,8 @@ slint::slint! {
                         wrap: word-wrap;
                     }
                     Text {
-                        text: "Telemetría: " + root.telemetry-text;
+                        text: root.t-lbl-telemetry + " " + root.telemetry-text;
+                        font-weight: 600;
                     }
                 }
             }
@@ -142,20 +389,52 @@ slint::slint! {
             HorizontalBox {
                 spacing: 8px;
                 Button {
-                    text: root.server-running ? "Detener transmisión" : "Iniciar transmisión";
+                    text: root.server-running ? root.t-btn-stop : root.t-btn-start;
                     primary: true;
                     clicked => { root.toggle-server(); }
                 }
                 Button {
-                    text: "Ocultar en bandeja";
+                    text: root.t-btn-tray;
                     clicked => { root.hide-to-tray(); }
                 }
                 Button {
-                    text: "Salir";
+                    text: root.t-btn-quit;
                     clicked => { root.quit-app(); }
                 }
             }
         }
+    }
+}
+
+fn apply_lang(win: &MainWindow, lang: Lang) {
+    let s = tr(lang);
+    win.set_lang_index(lang.index());
+    win.set_t_window_title(s.window_title.into());
+    win.set_t_subtitle(s.subtitle.into());
+    win.set_t_badge_running(s.badge_running.into());
+    win.set_t_badge_stopped(s.badge_stopped.into());
+    win.set_t_sec_usb(s.sec_usb.into());
+    win.set_t_btn_refresh(s.btn_refresh.into());
+    win.set_t_btn_connect(s.btn_connect.into());
+    win.set_t_sec_config(s.sec_config.into());
+    win.set_t_lbl_mode(s.lbl_mode.into());
+    win.set_t_lbl_orientation(s.lbl_orientation.into());
+    win.set_t_lbl_input(s.lbl_input.into());
+    win.set_t_lbl_encoder(s.lbl_encoder.into());
+    win.set_t_lbl_bitrate(s.lbl_bitrate.into());
+    win.set_t_bitrate_placeholder(s.bitrate_placeholder.into());
+    win.set_t_sec_status(s.sec_status.into());
+    win.set_t_lbl_telemetry(s.lbl_telemetry.into());
+    win.set_t_btn_start(s.btn_start.into());
+    win.set_t_btn_stop(s.btn_stop.into());
+    win.set_t_btn_tray(s.btn_tray.into());
+    win.set_t_btn_quit(s.btn_quit.into());
+    win.set_m_modes(str_model(&s.modes));
+    win.set_m_orientations(str_model(&s.orientations));
+    win.set_m_inputs(str_model(&s.inputs));
+    win.set_m_encoders(str_model(&s.encoders));
+    if !win.get_server_running() {
+        win.set_status_text(s.stopped.into());
     }
 }
 
@@ -164,6 +443,15 @@ struct AdbDevice {
     serial: String,
     state: String,
     model: String,
+}
+
+fn is_valid_adb_serial(serial: &str) -> bool {
+    !serial.is_empty()
+        && serial.len() <= 128
+        && !serial.starts_with('-')
+        && serial
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b':' | b'_' | b'-'))
 }
 
 fn find_adb_binary() -> PathBuf {
@@ -201,9 +489,9 @@ fn list_adb_devices() -> Result<Vec<AdbDevice>, String> {
     let out = Command::new(&adb)
         .args(["devices", "-l"])
         .output()
-        .map_err(|e| format!("no se encontró adb ({}): {e}", adb.display()))?;
+        .map_err(|e| format!("adb not found ({}): {e}", adb.display()))?;
     if !out.status.success() {
-        return Err("error ejecutando adb devices".to_string());
+        return Err("error running adb devices".to_string());
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let mut devices = Vec::new();
@@ -213,6 +501,9 @@ fn list_adb_devices() -> Result<Vec<AdbDevice>, String> {
             continue;
         }
         let serial = parts[0].to_string();
+        if !is_valid_adb_serial(&serial) {
+            continue;
+        }
         let state = parts[1].to_string();
         let model = parts
             .iter()
@@ -224,18 +515,17 @@ fn list_adb_devices() -> Result<Vec<AdbDevice>, String> {
     Ok(devices)
 }
 
-fn format_adb_summary() -> String {
+fn format_adb_summary(lang: Lang) -> String {
+    let s = tr(lang);
     match list_adb_devices() {
-        Ok(devs) if devs.is_empty() => {
-            "Ningún dispositivo detectado. Conecta Android por USB con Depuración USB.".to_string()
-        }
+        Ok(devs) if devs.is_empty() => s.no_usb.to_string(),
         Ok(devs) => devs
             .into_iter()
             .map(|d| {
                 if d.state == "device" {
-                    format!("• {} ({}) — listo", d.model, d.serial)
+                    format!("• {} ({}) — {}", d.model, d.serial, s.usb_ready)
                 } else {
-                    format!("• {} ({}) — {} (acepta el diálogo en pantalla)", d.model, d.serial, d.state)
+                    format!("• {} ({}) — {} ({})", d.model, d.serial, d.state, s.usb_unauth)
                 }
             })
             .collect::<Vec<_>>()
@@ -244,14 +534,15 @@ fn format_adb_summary() -> String {
     }
 }
 
-fn prepare_usb_devices(port: u16) -> String {
+fn prepare_usb_devices(port: u16, lang: Lang) -> String {
+    let s = tr(lang);
     let devs = match list_adb_devices() {
         Ok(d) => d,
         Err(e) => return e,
     };
     let ready: Vec<_> = devs.into_iter().filter(|d| d.state == "device").collect();
     if ready.is_empty() {
-        return "Ningún dispositivo autorizado por ADB.".to_string();
+        return s.no_auth_usb.to_string();
     }
     let adb = find_adb_binary();
     let rev = format!("tcp:{port}");
@@ -260,7 +551,7 @@ fn prepare_usb_devices(port: u16) -> String {
         let rev_ok = Command::new(&adb)
             .args(["-s", &d.serial, "reverse", &rev, &rev])
             .status()
-            .map(|s| s.success())
+            .map(|st| st.success())
             .unwrap_or(false);
         let start_ok = Command::new(&adb)
             .args([
@@ -273,13 +564,13 @@ fn prepare_usb_devices(port: u16) -> String {
                 "com.jaludex.jmultidisplay/.MainActivity",
             ])
             .status()
-            .map(|s| s.success())
+            .map(|st| st.success())
             .unwrap_or(false);
         notes.push(format!(
             "{}: reverse={}, app={}",
             d.model,
-            if rev_ok { "OK" } else { "error" },
-            if start_ok { "abierta" } else { "error" }
+            if rev_ok { "OK" } else { "ERR" },
+            if start_ok { "OK" } else { "ERR" }
         ));
     }
     notes.join(" | ")
@@ -287,6 +578,7 @@ fn prepare_usb_devices(port: u16) -> String {
 
 struct ServerState {
     base_cfg: HostConfig,
+    lang: Lang,
     stop_flag: Option<Arc<AtomicBool>>,
     handle: Option<JoinHandle<()>>,
 }
@@ -311,6 +603,18 @@ fn stop_server(state: &Arc<Mutex<ServerState>>) {
     }
 }
 
+fn encoder_from_index(idx: i32) -> EncoderChoice {
+    match idx {
+        1 => EncoderChoice::Nvenc,
+        2 => EncoderChoice::Vaapi,
+        3 => EncoderChoice::Qsv,
+        4 => EncoderChoice::Amf,
+        5 => EncoderChoice::Mf,
+        6 => EncoderChoice::Openh264,
+        _ => EncoderChoice::Auto,
+    }
+}
+
 fn build_cfg_from_ui(win: &MainWindow, base: &HostConfig) -> HostConfig {
     let mut cfg = base.clone();
     cfg.mode = match win.get_mode_index() {
@@ -327,24 +631,28 @@ fn build_cfg_from_ui(win: &MainWindow, base: &HostConfig) -> HostConfig {
         1 => InputMode::Pointer,
         _ => InputMode::Touch,
     };
-    cfg.encoder = match win.get_encoder_index() {
-        1 => EncoderChoice::Nvenc,
-        2 => EncoderChoice::Vaapi,
-        3 => EncoderChoice::Qsv,
-        4 => EncoderChoice::Openh264,
-        _ => EncoderChoice::Auto,
-    };
+    cfg.encoder = encoder_from_index(win.get_encoder_index());
     let br = win.get_bitrate_text();
-    cfg.bitrate_override = br.trim().parse::<u32>().ok().filter(|&v| v > 0);
+    cfg.bitrate_override = br
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|v| (500..=100_000).contains(v));
     cfg
 }
 
 fn toggle_server(win_weak: &slint::Weak<MainWindow>, state: &Arc<Mutex<ServerState>>) {
-    if state.lock().unwrap().is_running() {
+    let (running, lang) = {
+        let st = state.lock().unwrap();
+        (st.is_running(), st.lang)
+    };
+    let s = tr(lang);
+
+    if running {
         stop_server(state);
         if let Some(w) = win_weak.upgrade() {
             w.set_server_running(false);
-            w.set_status_text("Detenido".into());
+            w.set_status_text(s.stopped.into());
             w.set_telemetry_text("0.0 fps | 0 kbps".into());
         }
         return;
@@ -356,21 +664,21 @@ fn toggle_server(win_weak: &slint::Weak<MainWindow>, state: &Arc<Mutex<ServerSta
     let base_cfg = state.lock().unwrap().base_cfg.clone();
     let cfg = build_cfg_from_ui(&w, &base_cfg);
     w.set_server_running(true);
-    w.set_status_text("Preparando conexión USB...".into());
+    w.set_status_text(s.preparing_usb.into());
 
-    let usb_note = prepare_usb_devices(cfg.port);
-    w.set_usb_devices(format_adb_summary().into());
+    let usb_note = prepare_usb_devices(cfg.port, lang);
+    w.set_usb_devices(format_adb_summary(lang).into());
     w.set_status_text(usb_note.into());
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop_flag);
     let weak_cb = win_weak.clone();
     let on_status: StatusCallback = Arc::new(move |status, tel| {
-        let s = status.to_string();
-        let t = tel.to_string();
+        let st_txt = status.to_string();
+        let tl_txt = tel.to_string();
         let _ = weak_cb.upgrade_in_event_loop(move |win| {
-            win.set_status_text(s.into());
-            win.set_telemetry_text(t.into());
+            win.set_status_text(st_txt.into());
+            win.set_telemetry_text(tl_txt.into());
         });
     });
 
@@ -435,26 +743,28 @@ fn spawn_linux_tray(
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             use ksni::menu::*;
+            let lang = self.state.lock().map(|s| s.lang).unwrap_or(Lang::Es);
+            let s = tr(lang);
             vec![
                 StandardItem {
-                    label: "Mostrar / Ocultar ventana".into(),
+                    label: s.tray_toggle_win.into(),
                     activate: Box::new(|tray: &mut Self| tray.activate(0, 0)),
                     ..Default::default()
                 }
                 .into(),
                 StandardItem {
-                    label: "Iniciar / Detener transmisión".into(),
+                    label: s.tray_toggle_srv.into(),
                     activate: Box::new(|tray: &mut Self| {
                         let w = tray.win_weak.clone();
-                        let s = Arc::clone(&tray.state);
-                        let _ = slint::invoke_from_event_loop(move || toggle_server(&w, &s));
+                        let st = Arc::clone(&tray.state);
+                        let _ = slint::invoke_from_event_loop(move || toggle_server(&w, &st));
                     }),
                     ..Default::default()
                 }
                 .into(),
                 MenuItem::Separator,
                 StandardItem {
-                    label: "Salir".into(),
+                    label: s.tray_quit.into(),
                     activate: Box::new(|tray: &mut Self| {
                         stop_server(&tray.state);
                         let _ = slint::invoke_from_event_loop(|| {
@@ -492,9 +802,11 @@ fn spawn_windows_tray(
         return;
     };
 
-    let show_item = MenuItem::new("Mostrar / Ocultar ventana", true, None);
-    let toggle_item = MenuItem::new("Iniciar / Detener transmisión", true, None);
-    let quit_item = MenuItem::new("Salir", true, None);
+    let lang = state.lock().map(|s| s.lang).unwrap_or(Lang::Es);
+    let s = tr(lang);
+    let show_item = MenuItem::new(s.tray_toggle_win, true, None);
+    let toggle_item = MenuItem::new(s.tray_toggle_srv, true, None);
+    let quit_item = MenuItem::new(s.tray_quit, true, None);
     let show_id = show_item.id().clone();
     let toggle_id = toggle_item.id().clone();
     let quit_id = quit_item.id().clone();
@@ -532,8 +844,8 @@ fn spawn_windows_tray(
             });
         } else if ev.id == toggle_id {
             let w = win_weak.clone();
-            let s = Arc::clone(&state);
-            let _ = slint::invoke_from_event_loop(move || toggle_server(&w, &s));
+            let st = Arc::clone(&state);
+            let _ = slint::invoke_from_event_loop(move || toggle_server(&w, &st));
         } else if ev.id == quit_id {
             stop_server(&state);
             let _ = slint::invoke_from_event_loop(|| {
@@ -548,28 +860,48 @@ fn spawn_windows_tray(
 
 pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result<(), String> {
     let win = MainWindow::new().map_err(|e| format!("no se pudo crear ventana Slint: {e}"))?;
-    win.set_usb_devices(format_adb_summary().into());
+    let initial_lang = Lang::detect();
+    apply_lang(&win, initial_lang);
+    win.set_usb_devices(format_adb_summary(initial_lang).into());
     let tray_visible = Arc::new(AtomicBool::new(true));
 
     let state = Arc::new(Mutex::new(ServerState {
         base_cfg: base_cfg.clone(),
+        lang: initial_lang,
         stop_flag: None,
         handle: None,
     }));
 
+    let w_lang = win.as_weak();
+    let st_lang = Arc::clone(&state);
+    win.on_lang_changed(move |idx| {
+        let lang = Lang::from_index(idx);
+        if let Ok(mut guard) = st_lang.lock() {
+            guard.lang = lang;
+        }
+        if let Some(w) = w_lang.upgrade() {
+            apply_lang(&w, lang);
+            w.set_usb_devices(format_adb_summary(lang).into());
+        }
+    });
+
     let w_ref = win.as_weak();
+    let st_ref = Arc::clone(&state);
     win.on_refresh_usb(move || {
+        let lang = st_ref.lock().map(|s| s.lang).unwrap_or(Lang::Es);
         if let Some(w) = w_ref.upgrade() {
-            w.set_usb_devices(format_adb_summary().into());
+            w.set_usb_devices(format_adb_summary(lang).into());
         }
     });
 
     let w_prep = win.as_weak();
+    let st_prep = Arc::clone(&state);
     let port = base_cfg.port;
     win.on_prepare_usb(move || {
+        let lang = st_prep.lock().map(|s| s.lang).unwrap_or(Lang::Es);
         if let Some(w) = w_prep.upgrade() {
-            let note = prepare_usb_devices(port);
-            w.set_usb_devices(format_adb_summary().into());
+            let note = prepare_usb_devices(port, lang);
+            w.set_usb_devices(format_adb_summary(lang).into());
             w.set_status_text(note.into());
         }
     });
@@ -631,6 +963,7 @@ mod tests {
     fn stop_server_does_not_deadlock_when_worker_locks_state_on_exit() {
         let state = Arc::new(Mutex::new(ServerState {
             base_cfg: HostConfig::default(),
+            lang: Lang::Es,
             stop_flag: None,
             handle: None,
         }));
@@ -653,5 +986,17 @@ mod tests {
         }
         stop_server(&state);
         assert!(!state.lock().unwrap().is_running());
+    }
+
+    #[test]
+    fn locale_detection_and_adb_serial_validation() {
+        assert_eq!(Lang::from_locale("es_ES.UTF-8"), Some(Lang::Es));
+        assert_eq!(Lang::from_locale("en_US.UTF-8"), Some(Lang::En));
+        assert_eq!(Lang::from_locale("C"), None);
+
+        assert!(is_valid_adb_serial("G0W123456789"));
+        assert!(is_valid_adb_serial("192.168.1.10:5555"));
+        assert!(!is_valid_adb_serial("-d"));
+        assert!(!is_valid_adb_serial("abc;rm -rf /"));
     }
 }

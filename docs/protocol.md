@@ -20,7 +20,7 @@ Tamaño fijo de cabecera: **13 bytes**.
 
 | Valor | Nombre | Dirección | Payload |
 |---|---|---|---|
-| `1` | `HELLO` | Android → Host | `width: u32`, `height: u32`, `dpi: u32`, `refresh_mhz: u32` (16 bytes, BE) |
+| `1` | `HELLO` | Android → Host | `width: u32`, `height: u32`, `dpi: u32`, `refresh_mhz: u32` (16 bytes, BE) + opcionalmente `max_codec_w: u32`, `max_codec_h: u32` (24 bytes, BE) con los límites HW del decodificador AVC |
 | `2` | `CONFIG` | Host → Android | `width: u32`, `height: u32`, `rotation_deg: u32` (12 bytes, BE). `width x height` es la resolución codificada del stream H.264; `rotation_deg` (`0` o `90`) indica la rotación horaria a aplicar en el cliente |
 | `3` | `VIDEO` | Host → Android | Una Access Unit H.264 en formato Annex-B (`byte-stream`, `alignment=au`) |
 | `4` | `INPUT` | Android → Host | `action: u8` (`0=Down`, `1=Move`, `2=Up`), `pointer_id: u8`, `x_norm: u32` (`0..=65535`), `y_norm: u32` (`0..=65535`) (10 bytes, BE) |

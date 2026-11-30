@@ -2,11 +2,14 @@ package com.jaludex.jmultidisplay
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.graphics.Color
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -15,6 +18,8 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.TextView
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.net.InetSocketAddress
@@ -44,6 +49,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private var surfaceWidth = 0
     private var surfaceHeight = 0
     private lateinit var surfaceView: SurfaceView
+    private lateinit var statusOverlay: TextView
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,8 +60,43 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             holder.addCallback(this@MainActivity)
             setOnTouchListener { view, event -> handleTouch(view, event) }
         }
-        setContentView(surfaceView)
+        statusOverlay = TextView(this).apply {
+            text = getString(R.string.status_waiting)
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xCC111827.toInt())
+            textSize = 16f
+            setPadding(36, 20, 36, 20)
+        }
+        val root = FrameLayout(this).apply {
+            addView(
+                surfaceView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            addView(
+                statusOverlay,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER,
+                ),
+            )
+        }
+        setContentView(root)
         enterFullscreen()
+    }
+
+    private fun setOverlayStatus(resId: Int?) {
+        runOnUiThread {
+            if (resId == null) {
+                statusOverlay.visibility = View.GONE
+            } else {
+                statusOverlay.text = getString(resId)
+                statusOverlay.visibility = View.VISIBLE
+            }
+        }
     }
 
     private fun enqueueTouchFrame(action: Byte, pointerId: Int, x: Float, y: Float, w: Float, h: Float) {
@@ -173,6 +214,34 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         return dpi to (refreshHz * 1000f).roundToInt()
     }
 
+    private fun queryMaxAvcDecoderSize(reqLong: Int): Pair<Int, Int> {
+        return runCatching {
+            val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            var fallback = 0 to 0
+            for (info in list.codecInfos) {
+                if (info.isEncoder) continue
+                if (!info.supportedTypes.any { it.equals(MIME_AVC, ignoreCase = true) }) continue
+                val caps = runCatching { info.getCapabilitiesForType(MIME_AVC).videoCapabilities }.getOrNull()
+                    ?: continue
+                val rawW = caps.supportedWidths.upper
+                if (rawW <= 0) continue
+                val alignW = caps.widthAlignment.coerceAtLeast(1)
+                val targetW = reqLong.coerceIn(caps.supportedWidths.lower, rawW.coerceAtMost(2560))
+                val probeW = ((targetW / alignW) * alignW).coerceIn(caps.supportedWidths.lower, rawW)
+                val maxH = runCatching { caps.getSupportedHeightsFor(probeW).upper }.getOrDefault(0)
+                if (maxH <= 0) continue
+                val name = info.name.lowercase(Locale.US)
+                val isSoftware = name.startsWith("omx.google.") || name.startsWith("c2.android.")
+                if (!isSoftware) {
+                    Log.i(TAG, "HW AVC caps (${info.name}): ${probeW}x$maxH (raw=${rawW}x${caps.supportedHeights.upper})")
+                    return@runCatching probeW to maxH
+                }
+                if (fallback.first == 0) fallback = probeW to maxH
+            }
+            fallback
+        }.getOrDefault(0 to 0)
+    }
+
     private fun configureLowLatency(codec: MediaCodec, format: MediaFormat) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
@@ -205,8 +274,18 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 Log.i(TAG, "Connected to $HOST:$PORT (surface=${reqWidth}x${reqHeight})")
 
                 val (dpi, refreshMhz) = queryDpiAndRefreshMhz()
+                val (maxCodecW, maxCodecH) = queryMaxAvcDecoderSize(maxOf(reqWidth, reqHeight))
                 val out = s.getOutputStream()
-                Protocol.writeHello(out, reqWidth, reqHeight, dpi, refreshMhz)
+                setOverlayStatus(R.string.status_connecting)
+                Protocol.writeHello(
+                    out = out,
+                    width = reqWidth,
+                    height = reqHeight,
+                    dpi = dpi,
+                    refreshMhz = refreshMhz,
+                    maxCodecW = maxCodecW,
+                    maxCodecH = maxCodecH,
+                )
 
                 val input = DataInputStream(BufferedInputStream(s.getInputStream(), 256 * 1024))
                 var config: ConfigPayload? = null
@@ -217,6 +296,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     }
                 }
                 val cfg = config ?: break
+                if (cfg.width !in 64..4096 || cfg.height !in 64..4096 || (cfg.rotationDeg != 0 && cfg.rotationDeg != 90)) {
+                    throw IllegalArgumentException("Invalid CONFIG: $cfg")
+                }
 
                 // Asignar codec antes de configure() para no fugar instancias OMX si falla.
                 val decoder = MediaCodec.createDecoderByType(MIME_AVC)
@@ -228,6 +310,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 configureLowLatency(decoder, format)
                 decoder.configure(format, surface, null, 0)
                 decoder.start()
+                setOverlayStatus(null)
                 Log.i(
                     TAG,
                     "Decoder started: ${decoder.name} (${cfg.width}x${cfg.height}, rot=${cfg.rotationDeg})",
@@ -297,6 +380,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 }
             } finally {
                 sessionAlive.set(false)
+                setOverlayStatus(R.string.status_waiting)
                 txThread?.interrupt()
                 drainThread?.interrupt()
                 runCatching { codec?.stop() }

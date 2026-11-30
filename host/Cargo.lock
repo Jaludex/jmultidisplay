@@ -2524,9 +2524,11 @@ dependencies = [
  "gstreamer-app",
  "ksni",
  "protocol",
+ "serde",
  "serde_json",
  "slint",
  "tray-icon",
+ "zbus",
 ]
 
 [[package]]
