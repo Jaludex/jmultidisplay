@@ -1,3 +1,5 @@
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
 #[cfg(target_os = "linux")]
 mod platform_linux;
 #[cfg(target_os = "linux")]
@@ -392,6 +394,8 @@ fn handle_client(
     on_status: &StatusCallback,
     cached_vmon: &mut Option<(VirtualDisplay, Instant)>,
 ) -> Result<(), String> {
+    // En Windows los sockets aceptados de un listener no-bloqueante heredan non-blocking.
+    let _ = reader.set_nonblocking(false);
     let _ = reader.set_nodelay(true);
     let _ = reader.set_read_timeout(Some(Duration::from_secs(5)));
 

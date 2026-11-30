@@ -36,10 +36,11 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 > **Estado listo para arrancar en Windows 11:** la arquitectura multiplataforma (`host/app/src/platform_windows.rs`), bandeja (`tray-icon`), GUI Slint bilingüe (`ES`/`EN`) con selectores de codificador Windows (`AMF`/`MF`/`NVENC`/`QSV`), negociación de límites HW (`HELLO` 24 bytes) y persistencia del monitor virtual ya están integrados en `develop`.
 > **Prerrequisitos en Windows:** Rust (`x86_64-pc-windows-msvc`), GStreamer MSVC (runtime + devel + `GSTREAMER_1_0_ROOT_MSVC_X86_64` / `PATH`), `adb` (Android Platform Tools) y driver virtual.
 
-- [ ] Evaluar e integrar `Virtual-Display-Driver` (VDD) o `SudoVDA` (Apollo) en `host/app/src/platform_windows.rs` para crear/destruir monitores virtuales por sesión y calcular `DesktopLayout`.
-- [ ] Captura DXGI vía GStreamer (`d3d11screencapturesrc`) + codificación HW (`nvh264enc` / `qsvh264enc` / `amfh264enc` / `mfh264enc`).
-- [ ] Inyección de input en `platform_windows.rs` con `InjectSyntheticPointerInput` (multitáctil) y `SendInput` (puntero absoluto).
-- [ ] Probar en Windows 11 (dual boot) con Fire HD 10 y POCO F4 GT.
+- [x] Integrar `Virtual-Display-Driver` (MttVDD) en `host/app/src/platform_windows.rs` (actualización idempotente de `vdd_settings.xml`, recarga por `\\.\pipe\MTTVirtualDisplayPipe` con `RELOAD_DRIVER`, configuración de modo/posición sin huecos vía `ChangeDisplaySettingsExW` y cálculo de `DesktopLayout`).
+- [x] Captura DXGI vía GStreamer (`d3d11screencapturesrc ! d3d11convert ! d3d11download`) + codificación HW (`nvh264enc` / `qsvh264enc` / `amfh264enc` / `mfh264enc`). Verificado `nvh264enc` a ~60 fps (`TX: 58.2–60.3 fps`) con `--source test` hacia Fire HD 10.
+- [x] Inyección de input en `platform_windows.rs` con `CreateSyntheticPointerDevice` / `InjectSyntheticPointerInput` (`PT_TOUCH` multitáctil hasta 10 contactos) y `SendInput` (`MOUSEEVENTF_VIRTUALDESK` puntero absoluto).
+- [x] Probar flujo nativo completo en Windows 11 desde sesión interactiva (`WinSta0\Default`, GUI Slint + bandeja + MttVDD + DXGI + NVENC + multitáctil) con **Fire HD 10**.
+- [x] Probar en Windows 11 con **POCO F4 GT** (`c2a55d71`): APK debug compilado/instalado, negociación `HELLO` 24 bytes (`1080x2316 @ 120 Hz`, `dec_max=2316x8192` → monitor `1080x2312`, stream `2312x1080 rot=90°`), decodificación HW (`c2.qti.avc.decoder`), `PING RTT: 2.56–6.79 ms` y `TX: 58.1–60.4 fps` con `nvh264enc`, incluyendo flujo nativo MttVDD/DXGI vertical (`videoflip method=counterclockwise`).
 
 ## F4. Interfaz gráfica del host (Slint)
 
@@ -63,10 +64,10 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 ## Pruebas pendientes en otras GPUs y codificadores
 
 - [ ] Intel / AMD en Linux con VA-API (`vah264enc` / `vaapih264enc`, verificar parámetros de baja latencia y `glcolorconvert ! gldownload ! NV12`).
-- [ ] Intel QuickSync en Linux y Windows (`qsvh264enc`).
+- [ ] Intel QuickSync en Linux y Windows (`qsvh264enc` — verificado en Windows 11 con `--source test` a `58.5–60.4 fps` en `docs/benchmarks/windows-encoders.md`; falta Linux y captura real de escritorio).
 - [ ] AMD AMF en Windows (`amfh264enc`).
-- [ ] Windows Media Foundation genérico (`mfh264enc`).
-- [ ] Ajuste de rendimiento y consumo de CPU del respaldo por software (`openh264enc`) con captura real de escritorio (actualmente verificado solo con `videotestsrc`).
+- [x] Windows Media Foundation (`mfh264enc`): verificado en Windows 11 con Fire HD 10 (`56.0–60.3 fps`, `PING RTT 4.12–9.16 ms` vía Intel QSV MFT; detalles en `docs/benchmarks/windows-encoders.md`).
+- [ ] Ajuste de rendimiento y consumo de CPU del respaldo por software (`openh264enc`) con captura real de escritorio (en `1736x1088` con `videotestsrc` en Windows cayó a `38.7–52.0 fps` saturando ~90% de 1 núcleo; ver `docs/benchmarks/windows-encoders.md`).
 
 ## F6. Red local (WiFi)
 
@@ -77,5 +78,5 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 ## F7. Empaquetado y distribución
 
 - [ ] Linux: paquete RPM / Flatpak + incluir regla `udev` (`99-jmultidisplay-uinput.rules` con `TAG+="uaccess"`) para garantizar acceso a `/dev/uinput` sin `sudo` en cualquier distribución.
-- [ ] Windows: instalador MSI incluyendo el driver virtual firmado.
+- [ ] Windows: instalador MSI único sin pasos manuales para el usuario final, empaquetando el driver virtual MttVDD firmado (`devcon`/`pnputil`), las claves de registro (`HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver` → `VDDPATH` / `SettingsPath`), el runtime mínimo de GStreamer MSVC y `adb.exe` (Android Platform Tools).
 - [ ] Android: APK firmado para distribución.

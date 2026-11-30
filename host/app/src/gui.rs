@@ -454,10 +454,22 @@ fn is_valid_adb_serial(serial: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b':' | b'_' | b'-'))
 }
 
+fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // Evita parpadeos de consola al ejecutar `where` o `adb.exe` desde el binario GUI en Windows.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn find_adb_binary() -> PathBuf {
     let adb_name = if cfg!(target_os = "windows") { "adb.exe" } else { "adb" };
     let probe = if cfg!(target_os = "windows") { "where" } else { "which" };
-    if let Ok(out) = Command::new(probe).arg(adb_name).output() {
+    if let Ok(out) = hidden_command(probe).arg(adb_name).output() {
         if out.status.success() {
             if let Some(first) = String::from_utf8_lossy(&out.stdout).lines().next() {
                 let s = first.trim();
@@ -486,7 +498,7 @@ fn find_adb_binary() -> PathBuf {
 
 fn list_adb_devices() -> Result<Vec<AdbDevice>, String> {
     let adb = find_adb_binary();
-    let out = Command::new(&adb)
+    let out = hidden_command(&adb)
         .args(["devices", "-l"])
         .output()
         .map_err(|e| format!("adb not found ({}): {e}", adb.display()))?;
@@ -548,12 +560,12 @@ fn prepare_usb_devices(port: u16, lang: Lang) -> String {
     let rev = format!("tcp:{port}");
     let mut notes = Vec::new();
     for d in ready {
-        let rev_ok = Command::new(&adb)
+        let rev_ok = hidden_command(&adb)
             .args(["-s", &d.serial, "reverse", &rev, &rev])
             .status()
             .map(|st| st.success())
             .unwrap_or(false);
-        let start_ok = Command::new(&adb)
+        let start_ok = hidden_command(&adb)
             .args([
                 "-s",
                 &d.serial,
@@ -794,7 +806,7 @@ fn spawn_windows_tray(
     visible: Arc<AtomicBool>,
 ) {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem};
-    use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
+    use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     // Icono RGBA mínimo 16x16 azul jmultidisplay (sin depender de archivos .ico externos).
     let rgba = [0x25u8, 0x63, 0xeb, 0xff].repeat(16 * 16);
@@ -816,6 +828,7 @@ fn spawn_windows_tray(
 
     let Ok(tray) = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false)
         .with_tooltip("jmultidisplay")
         .with_icon(icon)
         .build()
@@ -826,7 +839,14 @@ fn spawn_windows_tray(
     let w_ev = win_weak.clone();
     let vis_ev = Arc::clone(&visible);
     TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
-        if matches!(ev, TrayIconEvent::Click { .. } | TrayIconEvent::DoubleClick { .. }) {
+        if matches!(
+            ev,
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            }
+        ) {
             let show = !vis_ev.load(Ordering::Relaxed);
             vis_ev.store(show, Ordering::Relaxed);
             let _ = w_ev.upgrade_in_event_loop(move |win| {
@@ -835,7 +855,7 @@ fn spawn_windows_tray(
         }
     }));
 
-    MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |ev: MenuEvent| {
         if ev.id == show_id {
             let show = !visible.load(Ordering::Relaxed);
             visible.store(show, Ordering::Relaxed);
@@ -852,7 +872,7 @@ fn spawn_windows_tray(
                 let _ = slint::quit_event_loop();
             });
         }
-    }));
+    })));
 
     // Mantiene el icono vivo hasta el fin del proceso.
     Box::leak(Box::new(tray));
@@ -928,8 +948,13 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
     });
 
     let vis_close = Arc::clone(&tray_visible);
+    let st_close = Arc::clone(&state);
     win.window().on_close_requested(move || {
+        let running = st_close.lock().map(|s| s.is_running()).unwrap_or(false);
         vis_close.store(false, Ordering::Relaxed);
+        if !running {
+            let _ = slint::quit_event_loop();
+        }
         slint::CloseRequestResponse::HideWindow
     });
 
