@@ -81,3 +81,17 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 - [ ] Linux: paquete RPM / Flatpak + incluir regla `udev` (`99-jmultidisplay-uinput.rules` con `TAG+="uaccess"`) para garantizar acceso a `/dev/uinput` sin `sudo` en cualquier distribución.
 - [ ] Windows: instalador MSI único sin pasos manuales para el usuario final, empaquetando el driver virtual MttVDD firmado (`devcon`/`pnputil`), las claves de registro (`HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver` → `VDDPATH` / `SettingsPath`), el runtime mínimo de GStreamer MSVC y `adb.exe` (Android Platform Tools).
 - [ ] Android: APK firmado para distribución.
+
+## Handoff para sesión en Linux
+
+- **Estado inicial en `develop` (post-`bc0dd94`):** incluye perfiles por dispositivo (`profiles.json`), protocolo v2 HEVC (`HELLO` 28 bytes / `CONFIG` 16 bytes), rotación en caliente + posición en 4 lados + `ServerPool` multi-dispositivo, banner de onboarding + selector visual de posición/códec en Slint y `SettingsActivity` Jetpack Compose en Android.
+- **Dispositivo de prueba listo:** Fire HD 10 (`G0011J061032072C`) ya tiene instalado el último `app-debug.apk` (con soporte `video/hevc` y `SettingsActivity`), verificado en Windows con `--cli --source test --codec auto` (`nvh265enc` -> `OMX.MTK.VIDEO.DECODER.HEVC` a ~60 fps).
+- **Código modificado desde Windows SIN compilar ni probar aún en Linux:**
+  - `host/app/src/platform_linux.rs`: `VirtualDisplay::spawn(w, h, pos, exclude_devices)`, `reconfigure` (realineado in-place en Portal / fallback `Err` para Krfb), `position()` y `compute_target_layout` en 4 lados (`Right`/`Left`/`Top`/`Bottom`).
+  - `host/app/src/main.rs`: encoders HEVC Linux (`nvh265enc`, `vah265enc`, `vaapih265enc`, `qsvh265enc`), `ServerPool` multi-dispositivo y flujo de rotación en caliente.
+  - `host/app/src/gui.rs`: backend `slint` Qt en Linux, onboarding guiado, vista previa de 4 posiciones, selector de códec y perfiles en `~/.config/jmultidisplay/profiles.json`.
+- **Primeros pasos al abrir en Linux:**
+  1. `git checkout develop && git pull`
+  2. `cd host && cargo test && cargo build --release` (verificar que `platform_linux.rs` compila y pasa tests sin errores ni warnings).
+  3. Probar flujo real en escritorio Linux (Portal ScreenCast / PipeWire, `/dev/uinput`, `--position`, rotación en caliente, `--codec auto` HEVC/H.264, `profiles.json` y ventana Slint + `SettingsActivity` en Android).
+  4. Continuar con el punto pendiente de F5 (**Linux X11 `evdi`/`xrandr`, GNOME Wayland y wlroots/Sway/Hyprland**) y las pruebas de codificadores **VA-API / QuickSync en Linux**.
