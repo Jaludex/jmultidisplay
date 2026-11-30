@@ -1,19 +1,25 @@
+use std::collections::{HashMap, HashSet};
+use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::fd::AsRawFd;
-use std::path::Path;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use protocol::{InputAction, InputPayload};
+use zbus::MatchRule;
+use zbus::blocking::{Connection, MessageIterator};
+use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value};
 
 const VIRTUAL_MONITOR_NAME: &str = "jmultidisplay";
 
-static STOP_FLAG: Option<&'static AtomicBool> = None;
-static mut STOP_PTR: Option<&'static AtomicBool> = None;
+static STOP_PTR: AtomicPtr<AtomicBool> = AtomicPtr::new(ptr::null_mut());
 
 unsafe extern "C" {
     fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
@@ -21,20 +27,41 @@ unsafe extern "C" {
 }
 
 extern "C" fn on_signal(_sig: i32) {
-    unsafe {
-        if let Some(flag) = STOP_PTR {
-            flag.store(true, Ordering::SeqCst);
+    let p = STOP_PTR.load(Ordering::Acquire);
+    if !p.is_null() {
+        // SAFETY: `install_signal_handlers` solo almacena referencias `&'static AtomicBool`.
+        unsafe {
+            (*p).store(true, Ordering::SeqCst);
         }
     }
 }
 
 pub fn install_signal_handlers(stop: &'static AtomicBool) {
-    let _ = STOP_FLAG;
+    STOP_PTR.store(stop as *const AtomicBool as *mut AtomicBool, Ordering::Release);
     unsafe {
-        STOP_PTR = Some(stop);
         signal(2, on_signal);
         signal(15, on_signal);
     }
+}
+
+fn generate_ephemeral_password() -> String {
+    let mut bytes = [0u8; 16];
+    if File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .is_ok()
+    {
+        let mut hex = String::with_capacity(32);
+        for b in bytes {
+            use std::fmt::Write as _;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        return hex;
+    }
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("jmd{nonce:x}{:x}", std::process::id())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,23 +80,298 @@ pub struct DesktopLayout {
     pub total_h: i32,
 }
 
+enum VirtualBackend {
+    Portal {
+        conn: Connection,
+        session_path: OwnedObjectPath,
+        pw_fd: OwnedFd,
+        node_id: u32,
+    },
+    Krfb {
+        child: Child,
+        pw_serial: u64,
+    },
+}
+
 pub struct VirtualDisplay {
-    child: Child,
-    pw_serial: u64,
+    backend: VirtualBackend,
+    output_name: String,
+    before_outputs: HashSet<String>,
+    req_w: u32,
+    req_h: u32,
     pub layout: DesktopLayout,
+}
+
+fn portal_token_path() -> Option<PathBuf> {
+    let base = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("jmultidisplay").join("portal_token"))
+}
+
+fn load_portal_token() -> Option<String> {
+    let path = portal_token_path()?;
+    let tok = fs::read_to_string(path).ok()?;
+    let trimmed = tok.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn save_portal_token(token: &str) {
+    let Some(path) = portal_token_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)
+    {
+        let _ = f.write_all(token.as_bytes());
+    }
+}
+
+fn portal_call_and_wait<B: serde::Serialize + zbus::zvariant::DynamicType>(
+    conn: &Connection,
+    method: &str,
+    handle_token: &str,
+    body: &B,
+) -> Result<(u32, HashMap<String, OwnedValue>), String> {
+    let unique = conn
+        .unique_name()
+        .ok_or_else(|| "conexión D-Bus sin unique_name".to_string())?
+        .as_str();
+    let sender = unique.trim_start_matches(':').replace('.', "_");
+    let req_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{handle_token}");
+
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.portal.Desktop")
+        .map_err(|e| e.to_string())?
+        .interface("org.freedesktop.portal.Request")
+        .map_err(|e| e.to_string())?
+        .member("Response")
+        .map_err(|e| e.to_string())?
+        .path(req_path.as_str())
+        .map_err(|e| e.to_string())?
+        .build();
+    let mut iter = MessageIterator::for_match_rule(rule, conn, None)
+        .map_err(|e| format!("error suscribiendo señal del portal: {e}"))?;
+
+    conn.call_method(
+        Some("org.freedesktop.portal.Desktop"),
+        "/org/freedesktop/portal/desktop",
+        Some("org.freedesktop.portal.ScreenCast"),
+        method,
+        body,
+    )
+    .map_err(|e| format!("error llamando ScreenCast.{method}: {e}"))?;
+
+    let msg = iter
+        .next()
+        .ok_or_else(|| format!("D-Bus cerrado esperando respuesta de {method}"))?
+        .map_err(|e| format!("error leyendo respuesta de {method}: {e}"))?;
+    msg.body()
+        .deserialize()
+        .map_err(|e| format!("respuesta inválida de {method}: {e}"))
+}
+
+fn list_kscreen_output_names() -> HashSet<String> {
+    let mut names = HashSet::new();
+    if let Ok(out) = Command::new("kscreen-doctor").arg("-j").output() {
+        if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+            if let Some(outputs) = json.get("outputs").and_then(|v| v.as_array()) {
+                for o in outputs {
+                    let enabled = o.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                    if enabled {
+                        if let Some(n) = o.get("name").and_then(|v| v.as_str()) {
+                            names.insert(n.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+fn find_portal_output_now(before: &HashSet<String>) -> Option<String> {
+    let out = Command::new("kscreen-doctor").arg("-j").output().ok()?;
+    let json = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok()?;
+    let outputs = json.get("outputs")?.as_array()?;
+    // 1) Salida habilitada nueva que no existía antes de abrir el portal.
+    for o in outputs {
+        let enabled = o.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+        let rep = o.get("replicationSource").and_then(|v| v.as_i64()).unwrap_or(0);
+        let name = o.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        if enabled && rep == 0 && !before.contains(name) && !name.is_empty() {
+            return Some(name.to_string());
+        }
+    }
+    // 2) Respaldo: cualquier salida Virtual-* activa no espejada.
+    for o in outputs {
+        let enabled = o.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+        let rep = o.get("replicationSource").and_then(|v| v.as_i64()).unwrap_or(0);
+        let name = o.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        if enabled && rep == 0 && name.starts_with("Virtual-") {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
+fn detect_new_virtual_output(before: &HashSet<String>) -> String {
+    for _ in 0..8 {
+        if let Some(name) = find_portal_output_now(before) {
+            return name;
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
+    format!("Virtual-{VIRTUAL_MONITOR_NAME}")
 }
 
 impl VirtualDisplay {
     pub fn spawn(width: u32, height: u32) -> Result<Self, String> {
+        match Self::spawn_portal(width, height) {
+            Ok(vm) => Ok(vm),
+            Err(portal_err) => {
+                eprintln!(
+                    "Aviso: portal ScreenCast no disponible ({portal_err}); usando respaldo krfb-virtualmonitor"
+                );
+                Self::spawn_krfb(width, height)
+            }
+        }
+    }
+
+    pub fn spawn_portal(width: u32, height: u32) -> Result<Self, String> {
+        let before_outputs = list_kscreen_output_names();
+        let conn = Connection::session()
+            .map_err(|e| format!("no se pudo conectar al bus de sesión D-Bus: {e}"))?;
+
+        let tok_create = format!("jmd_c_{}", &generate_ephemeral_password()[..12]);
+        let sess_tok = format!("jmd_s_{}", &generate_ephemeral_password()[..12]);
+        let mut opts_create: HashMap<&str, Value<'_>> = HashMap::new();
+        opts_create.insert("handle_token", Value::from(tok_create.as_str()));
+        opts_create.insert("session_handle_token", Value::from(sess_tok.as_str()));
+
+        let (code, res) = portal_call_and_wait(&conn, "CreateSession", &tok_create, &(opts_create,))?;
+        if code != 0 {
+            return Err(format!("CreateSession rechazado (code={code})"));
+        }
+        let session_str: String = res
+            .get("session_handle")
+            .ok_or("CreateSession sin session_handle")?
+            .try_clone()
+            .and_then(String::try_from)
+            .map_err(|e| format!("session_handle inválido: {e}"))?;
+        let session_path = OwnedObjectPath::try_from(session_str)
+            .map_err(|e| format!("ruta de sesión inválida: {e}"))?;
+
+        // types=4 (VIRTUAL), cursor_mode=2 (Embedded), persist_mode=2 (persistente con restore_token)
+        let saved_token = load_portal_token();
+        let tok_sel = format!("jmd_sel_{}", &generate_ephemeral_password()[..12]);
+        let mut opts_sel: HashMap<&str, Value<'_>> = HashMap::new();
+        opts_sel.insert("handle_token", Value::from(tok_sel.as_str()));
+        opts_sel.insert("types", Value::from(4u32));
+        opts_sel.insert("cursor_mode", Value::from(2u32));
+        opts_sel.insert("multiple", Value::from(false));
+        opts_sel.insert("persist_mode", Value::from(2u32));
+        if let Some(ref rt) = saved_token {
+            opts_sel.insert("restore_token", Value::from(rt.as_str()));
+        }
+
+        let (code, _) = portal_call_and_wait(
+            &conn,
+            "SelectSources",
+            &tok_sel,
+            &(&session_path, opts_sel),
+        )?;
+        if code != 0 {
+            return Err(format!("SelectSources(VIRTUAL, Embedded) falló (code={code})"));
+        }
+
+        let tok_start = format!("jmd_st_{}", &generate_ephemeral_password()[..12]);
+        let mut opts_start: HashMap<&str, Value<'_>> = HashMap::new();
+        opts_start.insert("handle_token", Value::from(tok_start.as_str()));
+
+        println!("Iniciando pantalla virtual vía xdg-desktop-portal (cursor embebido)...");
+        let (code, res_start) = portal_call_and_wait(
+            &conn,
+            "Start",
+            &tok_start,
+            &(&session_path, "", opts_start),
+        )?;
+        if code != 0 {
+            return Err(format!("Start cancelado o fallido (code={code})"));
+        }
+
+        if let Some(val) = res_start.get("restore_token") {
+            if let Ok(rt) = val.try_clone().and_then(String::try_from) {
+                if !rt.is_empty() {
+                    save_portal_token(&rt);
+                }
+            }
+        }
+
+        let streams_val = res_start
+            .get("streams")
+            .ok_or("Start no devolvió streams")?
+            .try_clone()
+            .map_err(|e| format!("streams inválido: {e}"))?;
+        let streams: Vec<(u32, HashMap<String, OwnedValue>)> =
+            Vec::try_from(streams_val).map_err(|e| format!("formato de streams inválido: {e}"))?;
+        let (node_id, _props) = streams
+            .into_iter()
+            .next()
+            .ok_or("el portal no devolvió ningún nodo PipeWire")?;
+
+        let empty_opts: HashMap<&str, Value<'_>> = HashMap::new();
+        let reply = conn
+            .call_method(
+                Some("org.freedesktop.portal.Desktop"),
+                "/org/freedesktop/portal/desktop",
+                Some("org.freedesktop.portal.ScreenCast"),
+                "OpenPipeWireRemote",
+                &(&session_path, empty_opts),
+            )
+            .map_err(|e| format!("OpenPipeWireRemote falló: {e}"))?;
+        let pw_fd: OwnedFd = reply
+            .body()
+            .deserialize()
+            .map_err(|e| format!("fd PipeWire inválido: {e}"))?;
+
+        let output_name = detect_new_virtual_output(&before_outputs);
+        let layout = compute_target_layout(width, height, &output_name);
+        println!("Portal VIRTUAL activo: output={output_name}, node_id={node_id} (cursor embebido)");
+
+        Ok(Self {
+            backend: VirtualBackend::Portal {
+                conn,
+                session_path,
+                pw_fd,
+                node_id,
+            },
+            output_name,
+            before_outputs,
+            req_w: width,
+            req_h: height,
+            layout,
+        })
+    }
+
+    pub fn spawn_krfb(width: u32, height: u32) -> Result<Self, String> {
         let rfb_port = TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
             .map_err(|e| format!("no se pudo reservar puerto efímero: {e}"))?;
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let password = format!("jmd{nonce}");
+        let password = generate_ephemeral_password();
         let res = format!("{width}x{height}");
 
         // Fuerza modificador lineal (modifier=0) para evitar EGL_BAD_MATCH con DMABuf 4-tiled de Intel.
@@ -91,17 +393,24 @@ impl VirtualDisplay {
             .spawn()
             .map_err(|e| format!("no se pudo lanzar krfb-virtualmonitor: {e}"))?;
 
-        let target_media_name = format!("kwin-screencast-Virtual-{VIRTUAL_MONITOR_NAME}");
+        let output_name = format!("Virtual-{VIRTUAL_MONITOR_NAME}");
+        let target_media_name = format!("kwin-screencast-{output_name}");
         let deadline = Instant::now() + Duration::from_secs(4);
         while Instant::now() < deadline {
             if let Ok(Some(status)) = child.try_wait() {
                 return Err(format!("krfb-virtualmonitor terminó prematuramente: {status}"));
             }
             if let Some(serial) = find_kwin_pipewire_serial(&target_media_name) {
-                let layout = compute_target_layout(width, height);
+                let layout = compute_target_layout(width, height, &output_name);
                 return Ok(Self {
-                    child,
-                    pw_serial: serial,
+                    backend: VirtualBackend::Krfb {
+                        child,
+                        pw_serial: serial,
+                    },
+                    output_name,
+                    before_outputs: HashSet::new(),
+                    req_w: width,
+                    req_h: height,
                     layout,
                 });
             }
@@ -115,19 +424,39 @@ impl VirtualDisplay {
         ))
     }
 
-    pub fn capture_source_desc(&self, keepalive_ms: u32, download_format: Option<&str>, rotate_90: bool) -> String {
+    pub fn capture_source_desc(
+        &self,
+        keepalive_ms: u32,
+        download_format: Option<&str>,
+        rotate_90: bool,
+        enc_w: u32,
+        enc_h: u32,
+    ) -> String {
         let flip = if rotate_90 {
             "glvideoflip method=counterclockwise ! "
         } else {
             ""
         };
         // Evita que WirePlumber haga fallback a la webcam si el nodo KWin desaparece.
-        let base = format!(
-            "pipewiresrc target-object={} keepalive-time={keepalive_ms} do-timestamp=true \
-             stream-properties=\"props,node.dont-fallback=(boolean)true,node.dont-reconnect=(boolean)true\" ! \
-             glupload ! {flip}",
-            self.pw_serial
-        );
+        let base = match &self.backend {
+            VirtualBackend::Portal { pw_fd, node_id, .. } => {
+                // `video/x-raw` evita EGL_BAD_MATCH con DMABuf 4-tiled en sistemas híbridos Intel+NVIDIA;
+                // `glcolorconvert` convierte BGRx->RGBA en GPU y `glcolorscale` ajusta al tamaño negociado.
+                format!(
+                    "pipewiresrc fd={} path={} keepalive-time={keepalive_ms} do-timestamp=true \
+                     stream-properties=\"props,node.dont-fallback=(boolean)true,node.dont-reconnect=(boolean)true\" ! \
+                     video/x-raw ! glupload ! glcolorconvert ! {flip}glcolorscale ! \
+                     video/x-raw(memory:GLMemory),format=RGBA,width={enc_w},height={enc_h} ! ",
+                    pw_fd.as_raw_fd(),
+                    node_id
+                )
+            }
+            VirtualBackend::Krfb { pw_serial, .. } => format!(
+                "pipewiresrc target-object={pw_serial} keepalive-time={keepalive_ms} do-timestamp=true \
+                 stream-properties=\"props,node.dont-fallback=(boolean)true,node.dont-reconnect=(boolean)true\" ! \
+                 glupload ! {flip}"
+            ),
+        };
         if let Some(fmt) = download_format {
             format!("{base}glcolorconvert ! gldownload ! video/x-raw,format={fmt} ! queue max-size-buffers=2 leaky=downstream")
         } else {
@@ -136,42 +465,92 @@ impl VirtualDisplay {
     }
 
     pub fn pw_serial(&self) -> u64 {
-        self.pw_serial
+        match &self.backend {
+            VirtualBackend::Portal { node_id, .. } => u64::from(*node_id),
+            VirtualBackend::Krfb { pw_serial, .. } => *pw_serial,
+        }
+    }
+
+    pub fn output_name(&self) -> &str {
+        &self.output_name
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.req_w, self.req_h)
+    }
+
+    pub fn is_alive(&mut self) -> bool {
+        match &mut self.backend {
+            VirtualBackend::Portal { .. } => true,
+            VirtualBackend::Krfb { child, .. } => matches!(child.try_wait(), Ok(None)),
+        }
     }
 
     pub fn align_and_wake(&self) {
         let layout = self.layout;
+        let fallback_name = self.output_name.clone();
+        let before = self.before_outputs.clone();
+        let is_portal = matches!(self.backend, VirtualBackend::Portal { .. });
         thread::spawn(move || {
-            thread::sleep(Duration::from_millis(250));
-            let out_pos = format!("output.Virtual-{VIRTUAL_MONITOR_NAME}.position");
+            // En portal Wayland la salida virtual puede aparecer en KScreen tras iniciar pipewiresrc.
+            let mut out_name = fallback_name;
+            if is_portal {
+                for _ in 0..20 {
+                    if let Some(found) = find_portal_output_now(&before) {
+                        out_name = found;
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+            } else {
+                thread::sleep(Duration::from_millis(250));
+            }
+            let target = compute_target_layout(layout.virt_w as u32, layout.virt_h as u32, &out_name);
+            let out_pos = format!("output.{out_name}.position");
             let _ = Command::new("kscreen-doctor")
-                .arg(format!("{out_pos}.{},{}", layout.virt_x, layout.virt_y + 1))
+                .arg(format!("{out_pos}.{},{}", target.virt_x, target.virt_y + 1))
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
             thread::sleep(Duration::from_millis(100));
             let _ = Command::new("kscreen-doctor")
-                .arg(format!("{out_pos}.{},{}", layout.virt_x, layout.virt_y))
+                .arg(format!("{out_pos}.{},{}", target.virt_x, target.virt_y))
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
+            // Re-vincula la pantalla táctil en KWin al nombre real de la salida recién detectada.
+            let _ = bind_kwin_touchscreen_output("jmultidisplay-touch", &out_name);
         });
     }
 }
 
 impl Drop for VirtualDisplay {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        match &mut self.backend {
+            VirtualBackend::Portal {
+                conn, session_path, ..
+            } => {
+                let _ = conn.call_method(
+                    Some("org.freedesktop.portal.Desktop"),
+                    session_path.as_str(),
+                    Some("org.freedesktop.portal.Session"),
+                    "Close",
+                    &(),
+                );
+            }
+            VirtualBackend::Krfb { child, .. } => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
     }
 }
 
-fn compute_target_layout(virt_w: u32, virt_h: u32) -> DesktopLayout {
+fn compute_target_layout(virt_w: u32, virt_h: u32, virt_name: &str) -> DesktopLayout {
     let mut max_right = 0i32;
     let mut max_bottom = 0i32;
-    let virt_name = format!("Virtual-{VIRTUAL_MONITOR_NAME}");
 
     if let Ok(out) = Command::new("kscreen-doctor").arg("-j").output() {
         if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
@@ -424,12 +803,15 @@ pub enum InputInjector {
 }
 
 impl InputInjector {
-    pub fn create(mode: InputMode, layout: DesktopLayout) -> Result<(Self, String), String> {
+    pub fn create(
+        mode: InputMode,
+        layout: DesktopLayout,
+        output_name: &str,
+    ) -> Result<(Self, String), String> {
         match mode {
             InputMode::Touch => {
                 let touch = UinputTouchscreen::new()?;
-                let output_name = format!("Virtual-{VIRTUAL_MONITOR_NAME}");
-                let desc = match bind_kwin_touchscreen_output("jmultidisplay-touch", &output_name) {
+                let desc = match bind_kwin_touchscreen_output("jmultidisplay-touch", output_name) {
                     Some(ev) => format!("pantalla táctil multitáctil (/dev/uinput {ev} -> {output_name})"),
                     None => format!("pantalla táctil multitáctil (/dev/uinput; aviso: no se pudo asociar a {output_name} en KWin)"),
                 };

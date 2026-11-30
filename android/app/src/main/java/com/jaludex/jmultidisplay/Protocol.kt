@@ -37,6 +37,7 @@ object InputAction {
 object Protocol {
     const val HEADER_SIZE = 13
     const val HELLO_SIZE = 16
+    const val HELLO_EXT_SIZE = 24
     const val CONFIG_SIZE = 12
     const val INPUT_SIZE = 10
     private const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
@@ -50,13 +51,25 @@ object Protocol {
         return buf.array()
     }
 
-    fun encodeHelloPayload(width: Int, height: Int, dpi: Int, refreshMhz: Int): ByteArray {
-        return ByteBuffer.allocate(HELLO_SIZE).order(ByteOrder.BIG_ENDIAN)
+    fun encodeHelloPayload(
+        width: Int,
+        height: Int,
+        dpi: Int,
+        refreshMhz: Int,
+        maxCodecW: Int = 0,
+        maxCodecH: Int = 0,
+    ): ByteArray {
+        val ext = maxCodecW > 0 && maxCodecH > 0
+        val size = if (ext) HELLO_EXT_SIZE else HELLO_SIZE
+        val bb = ByteBuffer.allocate(size).order(ByteOrder.BIG_ENDIAN)
             .putInt(width)
             .putInt(height)
             .putInt(dpi)
             .putInt(refreshMhz)
-            .array()
+        if (ext) {
+            bb.putInt(maxCodecW).putInt(maxCodecH)
+        }
+        return bb.array()
     }
 
     fun writeHello(
@@ -66,8 +79,11 @@ object Protocol {
         dpi: Int,
         refreshMhz: Int,
         ptsUs: Long = 0L,
+        maxCodecW: Int = 0,
+        maxCodecH: Int = 0,
     ) {
-        val frame = encodeFrame(FrameType.HELLO, ptsUs, encodeHelloPayload(width, height, dpi, refreshMhz))
+        val payload = encodeHelloPayload(width, height, dpi, refreshMhz, maxCodecW, maxCodecH)
+        val frame = encodeFrame(FrameType.HELLO, ptsUs, payload)
         out.write(frame)
         out.flush()
     }

@@ -57,6 +57,23 @@ class ProtocolTest {
     }
 
     @Test
+    fun extendedHelloIncludesCodecCaps() {
+        val out = ByteArrayOutputStream()
+        Protocol.writeHello(
+            out = out,
+            width = 2400,
+            height = 1080,
+            dpi = 395,
+            refreshMhz = 120000,
+            maxCodecW = 4096,
+            maxCodecH = 2160,
+        )
+        val frame = Protocol.readFrame(ByteArrayInputStream(out.toByteArray()))
+        assertEquals(FrameType.HELLO, frame.type)
+        assertEquals(Protocol.HELLO_EXT_SIZE, frame.payload.size)
+    }
+
+    @Test
     fun configDecodeMatchesSharedVector() {
         val frame = Protocol.readFrame(ByteArrayInputStream(sharedConfigVector))
         assertEquals(FrameType.CONFIG, frame.type)

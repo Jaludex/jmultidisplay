@@ -150,9 +150,12 @@ fn parse_args() -> Result<ParsedArgs, String> {
                     .map_err(|_| "puerto inválido".to_string())?;
             }
             "--bitrate" => {
-                let kbps = next(&mut args, "--bitrate")?
+                let kbps: u32 = next(&mut args, "--bitrate")?
                     .parse()
                     .map_err(|_| "bitrate inválido".to_string())?;
+                if !(500..=100_000).contains(&kbps) {
+                    return Err("bitrate fuera de rango (usa 500..=100000 kbps)".to_string());
+                }
                 cfg.bitrate_override = Some(kbps);
             }
             "--mode" => {
@@ -278,7 +281,13 @@ fn build_pipeline_desc(
     let source_desc = match source {
         SourceMode::Native => vmon
             .expect("VirtualDisplay requerido en modo native")
-            .capture_source_desc(keepalive_ms, download_fmt, rotate_90),
+            .capture_source_desc(
+                keepalive_ms,
+                download_fmt,
+                rotate_90,
+                plan.config.width,
+                plan.config.height,
+            ),
         SourceMode::Test => {
             let fmt = download_fmt.unwrap_or("NV12");
             format!(
@@ -350,11 +359,20 @@ fn write_frame(
     Ok(())
 }
 
+const MAX_CLIENT_PAYLOAD: u32 = 64 * 1024;
+const VMON_GRACE_PERIOD: Duration = Duration::from_secs(5);
+
 fn read_frame(stream: &mut TcpStream) -> std::io::Result<(FrameHeader, Vec<u8>)> {
     let mut hdr_buf = [0u8; HEADER_SIZE];
     stream.read_exact(&mut hdr_buf)?;
     let header = FrameHeader::decode(&hdr_buf)
         .map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
+    if header.payload_len > MAX_CLIENT_PAYLOAD {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            format!("payload demasiado grande: {} bytes", header.payload_len),
+        ));
+    }
     let mut payload = vec![0u8; header.payload_len as usize];
     if !payload.is_empty() {
         stream.read_exact(&mut payload)?;
@@ -372,6 +390,7 @@ fn handle_client(
     enc: ResolvedEncoder,
     session_stop: &Arc<AtomicBool>,
     on_status: &StatusCallback,
+    cached_vmon: &mut Option<(VirtualDisplay, Instant)>,
 ) -> Result<(), String> {
     let _ = reader.set_nodelay(true);
     let _ = reader.set_read_timeout(Some(Duration::from_secs(5)));
@@ -393,8 +412,13 @@ fn handle_client(
         if plan.config.rotation_deg == 90 { "vertical" } else { "horizontal" },
         enc.factory
     );
+    let codec_cap = if hello.max_codec_w > 0 && hello.max_codec_h > 0 {
+        format!(", dec_max={}x{}", hello.max_codec_w, hello.max_codec_h)
+    } else {
+        String::new()
+    };
     println!(
-        "HELLO: {}x{} @ {:.2} Hz, {} dpi [modo={}, enc={}] -> monitor {}x{}, stream {}x{} (rot={}°, {} kbps)",
+        "HELLO: {}x{} @ {:.2} Hz, {} dpi{codec_cap} [modo={}, enc={}] -> monitor {}x{}, stream {}x{} (rot={}°, {} kbps)",
         hello.width,
         hello.height,
         hello.refresh_mhz as f64 / 1000.0,
@@ -421,20 +445,42 @@ fn handle_client(
     write_frame(&writer, FrameType::Config, 0, &config_bytes)
         .map_err(|e| format!("error enviando CONFIG: {e}"))?;
 
-    let vmon = match cfg.source {
+    let mut vmon = match cfg.source {
         SourceMode::Native => {
-            let vm = VirtualDisplay::spawn(plan.virtual_width, plan.virtual_height)?;
-            println!(
-                "Monitor virtual activo: {}x{} (pw_serial={}, pos={}+{})",
-                plan.virtual_width,
-                plan.virtual_height,
-                vm.pw_serial(),
-                vm.layout.virt_x,
-                vm.layout.virt_y
-            );
+            let reused = cached_vmon
+                .take()
+                .map(|(vm, _)| vm)
+                .filter(|vm| vm.size() == (plan.virtual_width, plan.virtual_height))
+                .and_then(|mut vm| vm.is_alive().then_some(vm));
+            let vm = match reused {
+                Some(vm) => {
+                    println!(
+                        "Reutilizando monitor virtual activo: {}x{} (pw_serial={})",
+                        plan.virtual_width,
+                        plan.virtual_height,
+                        vm.pw_serial(),
+                    );
+                    vm
+                }
+                None => {
+                    let vm = VirtualDisplay::spawn(plan.virtual_width, plan.virtual_height)?;
+                    println!(
+                        "Monitor virtual activo: {}x{} (pw_serial={}, pos={}+{})",
+                        plan.virtual_width,
+                        plan.virtual_height,
+                        vm.pw_serial(),
+                        vm.layout.virt_x,
+                        vm.layout.virt_y
+                    );
+                    vm
+                }
+            };
             Some(vm)
         }
-        SourceMode::Test => None,
+        SourceMode::Test => {
+            *cached_vmon = None;
+            None
+        }
     };
 
     let layout = vmon
@@ -449,7 +495,11 @@ fn handle_client(
             total_h: plan.virtual_height as i32,
         });
 
-    let mut injector = match InputInjector::create(cfg.input_mode, layout) {
+    let output_name = vmon
+        .as_ref()
+        .map(|v| v.output_name())
+        .unwrap_or("Virtual-jmultidisplay");
+    let mut injector = match InputInjector::create(cfg.input_mode, layout, output_name) {
         Ok((inj, desc)) => {
             println!("Input activo: {desc}");
             Some(inj)
@@ -572,6 +622,15 @@ fn handle_client(
     // Cierra el socket antes de bajar GStreamer para desbloquear cualquier write_all en new_sample.
     let _ = reader.shutdown(std::net::Shutdown::Both);
     let _ = pipeline.set_state(gst::State::Null);
+
+    // Mantiene el monitor virtual vivo unos segundos para reconexiones breves sin perder ventanas.
+    if !is_stopped(session_stop) {
+        if let Some(mut vm) = vmon.take() {
+            if vm.is_alive() {
+                *cached_vmon = Some((vm, Instant::now()));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -583,16 +642,27 @@ pub fn run_server(
     let enc = resolve_encoder(cfg.encoder)?;
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = TcpListener::bind(&addr).map_err(|e| format!("No se pudo escuchar en {addr}: {e}"))?;
+    if let Ok(local) = listener.local_addr() {
+        if !local.ip().is_loopback() {
+            eprintln!(
+                "ADVERTENCIA DE SEGURIDAD: escuchando en interfaz no-loopback ({local}) sin TLS ni autenticación."
+            );
+        }
+    }
     let _ = listener.set_nonblocking(true);
     let wait_msg = format!("Esperando dispositivo en {addr} ({})", enc.factory);
     println!("Escuchando TCP en {addr} (modo={}, encoder={})", cfg.mode.as_str(), enc.factory);
     on_status(&wait_msg, "0.0 fps | 0 kbps");
 
+    let mut cached_vmon: Option<(VirtualDisplay, Instant)> = None;
+
     while !is_stopped(&session_stop) {
         match listener.accept() {
             Ok((stream, peer)) => {
                 println!("Cliente conectado desde {peer}");
-                if let Err(e) = handle_client(stream, &cfg, enc, &session_stop, &on_status) {
+                if let Err(e) =
+                    handle_client(stream, &cfg, enc, &session_stop, &on_status, &mut cached_vmon)
+                {
                     eprintln!("Sesión finalizada con error: {e}");
                     on_status(&format!("Error de sesión: {e}"), "0.0 fps | 0 kbps");
                 } else if !is_stopped(&session_stop) {
@@ -600,6 +670,12 @@ pub fn run_server(
                 }
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                if let Some((_, idle_since)) = &cached_vmon {
+                    if idle_since.elapsed() >= VMON_GRACE_PERIOD {
+                        cached_vmon = None;
+                        println!("Monitor virtual liberado tras inactividad");
+                    }
+                }
                 thread::sleep(Duration::from_millis(100));
             }
             Err(e) => {
@@ -608,6 +684,7 @@ pub fn run_server(
             }
         }
     }
+    drop(cached_vmon);
     on_status("Detenido", "0.0 fps | 0 kbps");
     println!("Host detenido limpiamente");
     Ok(())

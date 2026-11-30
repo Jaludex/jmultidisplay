@@ -31,11 +31,14 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 - [x] Pantalla táctil nativa multitáctil en Linux vía `/dev/uinput` (protocolo Multi-Touch Tipo B `EV_ABS` + `INPUT_PROP_DIRECT` + `BTN_TOUCH`) vinculada automáticamente a `Virtual-jmultidisplay` por D-Bus (`org.kde.KWin.InputDevice.outputName`) para gestos nativos de Wayland (`--input pointer` mantenido como opción). Verificado en vivo (`ListTouch` + `outputName='Virtual-jmultidisplay'`).
 - [ ] *(Mejora opcional F2.5)* Presión de stylus (`ABS_PRESSURE` / `TOOL_PEN`).
 
-## F3. Host Windows 10/11
+## F3. Host Windows 10/11 *(Siguiente paso activo)*
 
-- [ ] Evaluar e integrar `Virtual-Display-Driver` (VDD) o `SudoVDA` (Apollo) para crear/destruir monitores virtuales por sesión.
-- [ ] Captura DXGI vía GStreamer (`d3d11screencapturesrc`) + codificación HW (NVENC / QSV / Media Foundation).
-- [ ] Inyección de input con `InjectSyntheticPointerInput` (táctil/lápiz) o `SendInput`.
+> **Estado listo para arrancar en Windows 11:** la arquitectura multiplataforma (`host/app/src/platform_windows.rs`), bandeja (`tray-icon`), GUI Slint bilingüe (`ES`/`EN`) con selectores de codificador Windows (`AMF`/`MF`/`NVENC`/`QSV`), negociación de límites HW (`HELLO` 24 bytes) y persistencia del monitor virtual ya están integrados en `develop`.
+> **Prerrequisitos en Windows:** Rust (`x86_64-pc-windows-msvc`), GStreamer MSVC (runtime + devel + `GSTREAMER_1_0_ROOT_MSVC_X86_64` / `PATH`), `adb` (Android Platform Tools) y driver virtual.
+
+- [ ] Evaluar e integrar `Virtual-Display-Driver` (VDD) o `SudoVDA` (Apollo) en `host/app/src/platform_windows.rs` para crear/destruir monitores virtuales por sesión y calcular `DesktopLayout`.
+- [ ] Captura DXGI vía GStreamer (`d3d11screencapturesrc`) + codificación HW (`nvh264enc` / `qsvh264enc` / `amfh264enc` / `mfh264enc`).
+- [ ] Inyección de input en `platform_windows.rs` con `InjectSyntheticPointerInput` (multitáctil) y `SendInput` (puntero absoluto).
 - [ ] Probar en Windows 11 (dual boot) con Fire HD 10 y POCO F4 GT.
 
 ## F4. Interfaz gráfica del host (Slint)
@@ -45,15 +48,16 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 
 ## F5. Pulido y compatibilidad
 
-- [ ] **Cursor visible y fluido en la pantalla virtual (Linux KDE):** `krfb-virtualmonitor` solicita `Screencasting::CursorMode::Metadata` (no dibuja el cursor en los frames y envía buffers vacíos solo de cursor). Soluciones a elegir: usar `xdg-desktop-portal` ScreenCast (`cursor_mode=2` Embedded + `persist_mode=2` con `restore_token`) o implementar `zkde_screencast_unstable_v1` directo con `CursorMode::Embedded` (requiere `.desktop` en `/usr/share/applications/`).
-- [ ] **Rediseño visual de interfaz para usuario final:** pulir el diseño y UX tanto del host (Slint: onboarding guiado, vista previa/organización de pantallas, tema moderno) como de la app Android (Jetpack Compose).
-- [ ] **Soporte multilenguaje (i18n):** internacionalizar textos del host (Slint / gettext o diccionarios) y de Android (`strings.xml`, Español / Inglés y más idiomas).
-- [ ] Negociar límites reales del decodificador HW en `HELLO` (`max_codec_w`, `max_codec_h` vía `MediaCodecInfo.VideoCapabilities`) para aprovechar pantallas >1080p como el **POCO F4 GT** (`2400x1080` @ 120 Hz) sin afectar chips con tope `2048x1088` como la Fire HD 10 (`mt8183`).
-- [ ] Mantener vivo el monitor virtual durante desconexiones breves o rotaciones en caliente para que las ventanas abiertas en él no regresen al monitor principal al girar la tablet.
-- [ ] Rotación en caliente (horizontal ↔ vertical), reconexión automática, soporte multi-dispositivo.
+- [x] **Negociar límites reales del decodificador HW en `HELLO`:** extensión retrocompatible de 24 bytes (`max_codec_w`, `max_codec_h` vía `MediaCodecList` / `VideoCapabilities`) para aprovechar pantallas >1080p (hasta `2560x1440` en modo calidad, ej. POCO F4 GT `2400x1080`) respetando chips con tope `2048x1088` (Fire HD 10).
+- [x] **Mantener vivo el monitor virtual durante desconexiones breves:** caché de `VirtualDisplay` en `run_server` con periodo de gracia de 5 s para evitar que las ventanas regresen al monitor principal ante reconexiones rápidas.
+- [x] **Soporte multilenguaje (i18n) base (ES/EN):** selector dinámico `ES`/`EN` con detección de locale en la GUI Slint del host (incluyendo bandeja) y recursos `strings.xml` / `values-es/strings.xml` en Android.
+- [x] **Pulido visual inicial (Host Slint + Android):** cabecera con insignia de estado en Slint, selectores preparados para encoders Windows (AMF/MF) y overlay de estado transitorio en Android mientras espera conexión (sin pintar sobre `SurfaceView`).
+- [x] **Auditoría de seguridad y endurecimiento (pre-F3):** límite de payload en `read_frame` (anti-OOM DoS), contraseña de `krfb-virtualmonitor` desde `/dev/urandom`, eliminación de `static mut` en manejador de señales (`AtomicPtr`), validación de seriales ADB, validación de rangos en `CONFIG` (Android) y `--bitrate`, `allowBackup=false`, advertencia de bind no-loopback sin TLS.
+- [x] **Cursor visible y fluido en la pantalla virtual (Linux KDE / GNOME Wayland):** migrado el backend por defecto de `VirtualDisplay` a `xdg-desktop-portal` ScreenCast vía `zbus` (`types=4` VIRTUAL, `cursor_mode=2` Embedded, `persist_mode=2` con `restore_token` en `~/.config/jmultidisplay/portal_token`), con detección automática del nombre de salida KScreen para vincular `/dev/uinput` y respaldo automático a `krfb-virtualmonitor` si el portal no está disponible. Elimina también la exposición RFB/argv de `krfb-virtualmonitor` (SEC-02).
+- [ ] **Rediseño visual avanzado (post-F3):** onboarding guiado, vista previa/organización de pantallas en Slint y pantallas de configuración con Jetpack Compose en Android.
+- [ ] Rotación en caliente sin recrear monitor, soporte multi-dispositivo.
 - [ ] Soporte HEVC (H.265) y selección automática de códec.
 - [ ] Soporte Linux X11 (`evdi` / `xrandr`), portal `xdg-desktop-portal` para GNOME Wayland y otros compositores Wayland (wlroots / Sway / Hyprland).
-- [ ] Pantallas de configuración y conexión con Jetpack Compose en Android.
 - [ ] Evaluar transporte USB sin depuración (AOA — Android Open Accessory).
 
 ## Pruebas pendientes en otras GPUs y codificadores

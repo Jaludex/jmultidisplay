@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">jmultidisplay</string>
+    <string name="status_waiting">Esperando conexión del host por USB…</string>
+    <string name="status_connecting">Conectando con el host…</string>
+</resources>

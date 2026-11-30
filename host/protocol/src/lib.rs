@@ -2,8 +2,12 @@ use std::fmt;
 
 pub const HEADER_SIZE: usize = 13;
 pub const HELLO_SIZE: usize = 16;
+pub const HELLO_EXT_SIZE: usize = 24;
 pub const CONFIG_SIZE: usize = 12;
 pub const INPUT_SIZE: usize = 10;
+pub const MAX_FRAME_PAYLOAD: u32 = 16 * 1024 * 1024;
+const QUALITY_MAX_W: u32 = 2560;
+const QUALITY_MAX_H: u32 = 1440;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -45,6 +49,9 @@ pub struct HelloPayload {
     pub height: u32,
     pub dpi: u32,
     pub refresh_mhz: u32,
+    /// Límites máximos del decodificador HW del cliente (0 = desconocido, usa tope del host).
+    pub max_codec_w: u32,
+    pub max_codec_h: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,18 +155,36 @@ impl HelloPayload {
         buf
     }
 
+    pub fn encode_ext(self) -> [u8; HELLO_EXT_SIZE] {
+        let mut buf = [0u8; HELLO_EXT_SIZE];
+        buf[0..16].copy_from_slice(&self.encode());
+        buf[16..20].copy_from_slice(&self.max_codec_w.to_be_bytes());
+        buf[20..24].copy_from_slice(&self.max_codec_h.to_be_bytes());
+        buf
+    }
+
     pub fn decode(buf: &[u8]) -> Result<Self, ProtocolError> {
-        if buf.len() != HELLO_SIZE {
+        if buf.len() != HELLO_SIZE && buf.len() != HELLO_EXT_SIZE {
             return Err(ProtocolError::InvalidLength {
                 expected: HELLO_SIZE,
                 actual: buf.len(),
             });
         }
+        let (max_codec_w, max_codec_h) = if buf.len() == HELLO_EXT_SIZE {
+            (
+                u32::from_be_bytes(buf[16..20].try_into().unwrap()),
+                u32::from_be_bytes(buf[20..24].try_into().unwrap()),
+            )
+        } else {
+            (0, 0)
+        };
         Ok(Self {
             width: u32::from_be_bytes(buf[0..4].try_into().unwrap()),
             height: u32::from_be_bytes(buf[4..8].try_into().unwrap()),
             dpi: u32::from_be_bytes(buf[8..12].try_into().unwrap()),
             refresh_mhz: u32::from_be_bytes(buf[12..16].try_into().unwrap()),
+            max_codec_w,
+            max_codec_h,
         })
     }
 }
@@ -227,10 +252,25 @@ fn fit_aligned(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
 }
 
 /// Negocia el tamaño del monitor virtual y del stream H.264 dentro de `max_enc_w x max_enc_h`.
+/// Si el cliente anuncia sus límites HW (`max_codec_w`, `max_codec_h`), los respeta y en modo
+/// calidad (>=1080p) permite escalar hasta `QUALITY_MAX_W x QUALITY_MAX_H` si el decodificador lo soporta.
 /// En orientación vertical el stream se rota 90° a apaisado para respetar límites HW (ej. 2048x1088).
 pub fn plan_display(hello: HelloPayload, max_enc_w: u32, max_enc_h: u32) -> DisplayPlan {
+    let (eff_w, eff_h) = if hello.max_codec_w > 0 && hello.max_codec_h > 0 {
+        let codec_long = hello.max_codec_w.max(hello.max_codec_h);
+        let codec_short = hello.max_codec_w.min(hello.max_codec_h);
+        let (cap_w, cap_h) = if max_enc_w >= 1920 && max_enc_h >= 1080 {
+            (QUALITY_MAX_W, QUALITY_MAX_H)
+        } else {
+            (max_enc_w, max_enc_h)
+        };
+        (cap_w.min(codec_long).max(64), cap_h.min(codec_short).max(64))
+    } else {
+        (max_enc_w, max_enc_h)
+    };
+
     if hello.width >= hello.height {
-        let (enc_w, enc_h) = fit_aligned(hello.width, hello.height, max_enc_w, max_enc_h);
+        let (enc_w, enc_h) = fit_aligned(hello.width, hello.height, eff_w, eff_h);
         DisplayPlan {
             virtual_width: enc_w,
             virtual_height: enc_h,
@@ -241,7 +281,7 @@ pub fn plan_display(hello: HelloPayload, max_enc_w: u32, max_enc_h: u32) -> Disp
             },
         }
     } else {
-        let (virt_w, virt_h) = fit_aligned(hello.width, hello.height, max_enc_h, max_enc_w);
+        let (virt_w, virt_h) = fit_aligned(hello.width, hello.height, eff_h, eff_w);
         DisplayPlan {
             virtual_width: virt_w,
             virtual_height: virt_h,
@@ -285,6 +325,8 @@ mod tests {
             height: 1200,
             dpi: 224,
             refresh_mhz: 60000,
+            max_codec_w: 0,
+            max_codec_h: 0,
         };
 
         let mut encoded = Vec::with_capacity(HEADER_SIZE + HELLO_SIZE);
@@ -344,7 +386,14 @@ mod tests {
     #[test]
     fn plan_display_handles_landscape_and_portrait() {
         let landscape = plan_display(
-            HelloPayload { width: 1920, height: 1200, dpi: 240, refresh_mhz: 60000 },
+            HelloPayload {
+                width: 1920,
+                height: 1200,
+                dpi: 240,
+                refresh_mhz: 60000,
+                max_codec_w: 0,
+                max_codec_h: 0,
+            },
             1920,
             1080,
         );
@@ -358,7 +407,14 @@ mod tests {
         );
 
         let portrait = plan_display(
-            HelloPayload { width: 1200, height: 1920, dpi: 240, refresh_mhz: 60000 },
+            HelloPayload {
+                width: 1200,
+                height: 1920,
+                dpi: 240,
+                refresh_mhz: 60000,
+                max_codec_w: 0,
+                max_codec_h: 0,
+            },
             1920,
             1080,
         );
@@ -370,6 +426,42 @@ mod tests {
                 config: ConfigPayload { width: 1728, height: 1080, rotation_deg: 90 },
             }
         );
+    }
+
+    #[test]
+    fn hello_ext_and_codec_cap_negotiation() {
+        let poco = HelloPayload {
+            width: 2400,
+            height: 1080,
+            dpi: 395,
+            refresh_mhz: 120000,
+            max_codec_w: 4096,
+            max_codec_h: 2160,
+        };
+        let raw = poco.encode_ext();
+        assert_eq!(HelloPayload::decode(&raw), Ok(poco));
+
+        // En modo calidad, un decodificador 4K aprovecha la resolución nativa 2400x1080.
+        let poco_plan = plan_display(poco, 1920, 1080);
+        assert_eq!(poco_plan.virtual_width, 2400);
+        assert_eq!(poco_plan.virtual_height, 1080);
+
+        // En modo rendimiento, sigue respetando el tope 1280x720.
+        let poco_perf = plan_display(poco, 1280, 720);
+        assert_eq!(poco_perf.virtual_width, 1280);
+        assert_eq!(poco_perf.virtual_height, 576);
+
+        // Fire HD 10 (mt8183) anuncia 2048x1088: nunca excede 1088 de alto.
+        let fire = HelloPayload {
+            width: 1920,
+            height: 1200,
+            dpi: 240,
+            refresh_mhz: 59800,
+            max_codec_w: 2048,
+            max_codec_h: 1088,
+        };
+        let fire_plan = plan_display(fire, 1920, 1080);
+        assert!(fire_plan.config.width <= 2048 && fire_plan.config.height <= 1088);
     }
 
     #[test]
