@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mdns_sd::{ServiceDaemon, ServiceInfo};
-use protocol::fec::encode_block;
+use protocol::fec::encode_block_interleaved;
 use protocol::{FrameHeader, FrameType, HEADER_SIZE, MAX_FRAME_PAYLOAD};
 use qrcode::QrCode;
 use qrcode::render::unicode;
@@ -490,7 +490,11 @@ impl UdpVideoSender {
             .map_err(|e| format!("error abriendo socket UDP de video: {e}"))?;
         sock.connect(SocketAddr::new(peer_ip, client_port))
             .map_err(|e| format!("error conectando socket UDP a {peer_ip}:{client_port}: {e}"))?;
-        let _ = socket2::SockRef::from(&sock).set_send_buffer_size(256 * 1024);
+        let sock_ref = socket2::SockRef::from(&sock);
+        let _ = sock_ref.set_send_buffer_size(256 * 1024);
+        if peer_ip.is_ipv4() {
+            let _ = sock_ref.set_tos(0x88); // DSCP AF41 / WMM AC_VI (Video)
+        }
         Ok((
             Self {
                 sock,
@@ -508,7 +512,8 @@ impl UdpVideoSender {
         pkt.extend_from_slice(au);
 
         let k = (4 + pkt.len()).div_ceil(1200).clamp(1, 256) as u16;
-        let shards = encode_block(block_id, &pkt, k);
+        let p = if k >= 12 { 4 } else if k >= 4 { 2 } else { 1 };
+        let shards = encode_block_interleaved(block_id, &pkt, k, p);
         let groups = shards.len().saturating_sub(1) / 3;
         let step_us = if shards.len() > 4 {
             (6_000 / groups.max(1)).clamp(150, 350) as u64
@@ -669,5 +674,26 @@ mod tests {
         let recovered = recovered.expect("FEC debe recuperar AU tras perder 1 datagrama");
         assert_eq!(&recovered[..8], &987_654u64.to_be_bytes());
         assert_eq!(&recovered[8..], payload.as_slice());
+
+        // Con ~4908 B -> k=5, p=2 => 7 datagramas; perdemos ráfaga de 2 consecutivos (#1 y #2).
+        let burst_payload: Vec<u8> = (0..4900usize).map(|i| ((i * 23) % 251) as u8).collect();
+        tx.send_au(123_456, &burst_payload).unwrap();
+        let mut burst_rec = None;
+        for idx in 0..7 {
+            let n = rx.recv(&mut pkt).unwrap();
+            if idx == 1 || idx == 2 {
+                continue;
+            }
+            let nonce = Nonce::try_assume_unique_for_key(&pkt[..12]).unwrap();
+            let mut body = pkt[12..n].to_vec();
+            let plain = open_key.open_in_place(nonce, Aad::empty(), &mut body).unwrap();
+            let shard = FecShard::decode(plain).unwrap();
+            if let Some(full) = decoder.push_shard(shard) {
+                burst_rec = Some(full);
+            }
+        }
+        let burst_rec = burst_rec.expect("FEC intercalado debe recuperar ráfaga de 2 pérdidas");
+        assert_eq!(&burst_rec[..8], &123_456u64.to_be_bytes());
+        assert_eq!(&burst_rec[8..], burst_payload.as_slice());
     }
 }

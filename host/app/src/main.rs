@@ -871,6 +871,7 @@ fn handle_client(
                             gst::Structure::new_empty("GstForceKeyUnit"),
                         );
                         let _ = sink.send_event(kf);
+                        println!("RX: RequestIdr -> GstForceKeyUnit");
                         last_idr = Instant::now();
                     }
                 }
