@@ -161,5 +161,25 @@ class ProtocolTest {
         val fbFrame = Protocol.readFrame(ByteArrayInputStream(fbOut.toByteArray()))
         assertEquals(FrameType.FEEDBACK, fbFrame.type)
         assertEquals(Protocol.FEEDBACK_SIZE, fbFrame.payload.size)
+
+        val udpOut = ByteArrayOutputStream()
+        Protocol.writeUdpSetup(udpOut, 41234)
+        val udpFrame = Protocol.readFrame(ByteArrayInputStream(udpOut.toByteArray()))
+        assertEquals(FrameType.UDP_SETUP, udpFrame.type)
+        assertEquals(2, udpFrame.payload.size)
+
+        val idrFrame = Protocol.readFrame(ByteArrayInputStream(Protocol.encodeRequestIdrFrame()))
+        assertEquals(FrameType.REQUEST_IDR, idrFrame.type)
+        assertEquals(0, idrFrame.payload.size)
+
+        // Detección Annex-B de keyframes H.264 (NAL 5 / 7) y HEVC (NAL 19 / 20 / 32).
+        val h264Idr = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x65, 0x88.toByte())
+        val h264P = byteArrayOf(0x00, 0x00, 0x01, 0x41, 0x9a.toByte())
+        val hevcIdr = byteArrayOf(0x00, 0x00, 0x00, 0x01, (19 shl 1).toByte(), 0x01)
+        val hevcTrail = byteArrayOf(0x00, 0x00, 0x01, (1 shl 1).toByte(), 0x01)
+        assertEquals(true, MainActivity.isKeyFrameAu(false, h264Idr))
+        assertEquals(false, MainActivity.isKeyFrameAu(false, h264P))
+        assertEquals(true, MainActivity.isKeyFrameAu(true, hevcIdr))
+        assertEquals(false, MainActivity.isKeyFrameAu(true, hevcTrail))
     }
 }

@@ -2,16 +2,20 @@ use std::collections::HashMap;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{IpAddr, TcpStream, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mdns_sd::{ServiceDaemon, ServiceInfo};
+use protocol::fec::encode_block;
 use protocol::{FrameHeader, FrameType, HEADER_SIZE, MAX_FRAME_PAYLOAD};
 use qrcode::QrCode;
 use qrcode::render::unicode;
 use rcgen::generate_simple_self_signed;
+use ring::aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
@@ -467,6 +471,87 @@ pub fn accept_tls_and_authenticate(
     Ok((writer, reader))
 }
 
+pub struct UdpVideoSender {
+    sock: UdpSocket,
+    aead: LessSafeKey,
+    next_block_id: AtomicU32,
+}
+
+impl UdpVideoSender {
+    pub fn new(peer_ip: IpAddr, client_port: u16) -> Result<(Self, [u8; 16]), String> {
+        let mut key = [0u8; 16];
+        SystemRandom::new()
+            .fill(&mut key)
+            .map_err(|_| "error generando clave UDP AES-GCM".to_string())?;
+        let unbound = UnboundKey::new(&AES_128_GCM, &key)
+            .map_err(|_| "clave AES-128-GCM inválida".to_string())?;
+        let bind_addr = if peer_ip.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+        let sock = UdpSocket::bind(bind_addr)
+            .map_err(|e| format!("error abriendo socket UDP de video: {e}"))?;
+        sock.connect(SocketAddr::new(peer_ip, client_port))
+            .map_err(|e| format!("error conectando socket UDP a {peer_ip}:{client_port}: {e}"))?;
+        let _ = socket2::SockRef::from(&sock).set_send_buffer_size(256 * 1024);
+        Ok((
+            Self {
+                sock,
+                aead: LessSafeKey::new(unbound),
+                next_block_id: AtomicU32::new(1),
+            },
+            key,
+        ))
+    }
+
+    pub fn send_au(&self, pts_us: u64, au: &[u8]) -> std::io::Result<()> {
+        let block_id = self.next_block_id.fetch_add(1, Ordering::Relaxed);
+        let mut pkt = Vec::with_capacity(8 + au.len());
+        pkt.extend_from_slice(&pts_us.to_be_bytes());
+        pkt.extend_from_slice(au);
+
+        let k = (4 + pkt.len()).div_ceil(1200).clamp(1, 256) as u16;
+        let shards = encode_block(block_id, &pkt, k);
+        let groups = shards.len().saturating_sub(1) / 3;
+        let step_us = if shards.len() > 4 {
+            (6_000 / groups.max(1)).clamp(150, 350) as u64
+        } else {
+            0
+        };
+
+        let bid_bytes = block_id.to_be_bytes();
+        for (idx, shard) in shards.iter().enumerate() {
+            let sid_bytes = shard.shard_idx.to_be_bytes();
+            let nonce_bytes = [
+                0, 0, 0, 0,
+                bid_bytes[0], bid_bytes[1], bid_bytes[2], bid_bytes[3],
+                sid_bytes[0], sid_bytes[1],
+                0, 0,
+            ];
+            let plain = shard.encode();
+            let mut wire = Vec::with_capacity(12 + plain.len() + AES_128_GCM.tag_len());
+            wire.extend_from_slice(&nonce_bytes);
+            wire.extend_from_slice(&plain);
+
+            let (nonce_slice, payload_slice) = wire.split_at_mut(12);
+            let mut ct_buf = payload_slice.to_vec();
+            self.aead
+                .seal_in_place_append_tag(
+                    Nonce::try_assume_unique_for_key(nonce_slice)
+                        .map_err(|_| std::io::Error::other("nonce inválido"))?,
+                    Aad::empty(),
+                    &mut ct_buf,
+                )
+                .map_err(|_| std::io::Error::other("error cifrando fragmento UDP"))?;
+            wire.truncate(12);
+            wire.extend_from_slice(&ct_buf);
+
+            self.sock.send(&wire)?;
+            if step_us > 0 && idx + 1 < shards.len() && idx % 3 == 2 {
+                std::thread::sleep(Duration::from_micros(step_us));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +634,40 @@ mod tests {
         assert!(reader.read_frame_poll().unwrap().is_none());
         assert!(t0.elapsed() < Duration::from_millis(50));
         writer.write_frame(FrameType::Pong, 42, b"ok").unwrap();
+    }
+
+    #[test]
+    fn udp_sender_aes_gcm_and_fec_recovers_dropped_shard() {
+        use protocol::fec::{FecDecoder, FecShard};
+
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let port = rx.local_addr().unwrap().port();
+        let (tx, key) = UdpVideoSender::new("127.0.0.1".parse().unwrap(), port).unwrap();
+
+        let payload: Vec<u8> = (0..3100usize).map(|i| ((i * 17) % 251) as u8).collect();
+        tx.send_au(987_654, &payload).unwrap();
+
+        let open_key = LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &key).unwrap());
+        let mut decoder = FecDecoder::new(8);
+        let mut recovered = None;
+        let mut pkt = [0u8; 2048];
+        // Con ~3108 B -> k=3 + 1 paridad = 4 datagramas; descartamos el primero (#0).
+        for idx in 0..4 {
+            let n = rx.recv(&mut pkt).unwrap();
+            if idx == 0 {
+                continue;
+            }
+            let nonce = Nonce::try_assume_unique_for_key(&pkt[..12]).unwrap();
+            let mut body = pkt[12..n].to_vec();
+            let plain = open_key.open_in_place(nonce, Aad::empty(), &mut body).unwrap();
+            let shard = FecShard::decode(plain).unwrap();
+            if let Some(full) = decoder.push_shard(shard) {
+                recovered = Some(full);
+            }
+        }
+        let recovered = recovered.expect("FEC debe recuperar AU tras perder 1 datagrama");
+        assert_eq!(&recovered[..8], &987_654u64.to_be_bytes());
+        assert_eq!(&recovered[8..], payload.as_slice());
     }
 }

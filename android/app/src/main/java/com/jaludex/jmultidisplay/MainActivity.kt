@@ -26,8 +26,13 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.BufferedInputStream
 import java.io.DataInputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -37,6 +42,9 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
@@ -48,7 +56,35 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     companion object {
         private const val TAG = "jmultidisplay"
         private const val PING_INTERVAL_NS = 2_000_000_000L
+        private const val IDR_REQUEST_COOLDOWN_NS = 250_000_000L
+
+        internal fun isKeyFrameAu(isHevc: Boolean, au: ByteArray): Boolean {
+            var i = 0
+            while (i + 3 < au.size) {
+                val startLen = when {
+                    i + 4 < au.size && au[i] == 0.toByte() && au[i + 1] == 0.toByte() &&
+                        au[i + 2] == 0.toByte() && au[i + 3] == 1.toByte() -> 4
+                    au[i] == 0.toByte() && au[i + 1] == 0.toByte() && au[i + 2] == 1.toByte() -> 3
+                    else -> {
+                        i++
+                        continue
+                    }
+                }
+                val nalHdr = au[i + startLen].toInt() and 0xFF
+                if (isHevc) {
+                    val nalType = (nalHdr ushr 1) and 0x3F
+                    if (nalType == 19 || nalType == 20 || nalType == 32) return true
+                } else {
+                    val nalType = nalHdr and 0x1F
+                    if (nalType == 5 || nalType == 7) return true
+                }
+                i += startLen + 1
+            }
+            return false
+        }
     }
+
+    private class VideoAu(val ptsUs: Long, val payload: ByteArray)
 
     @Volatile
     private var running = false
@@ -230,15 +266,18 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun enqueueTouchFrame(action: Byte, pointerId: Int, x: Float, y: Float, w: Float, h: Float) {
-        if (pointerId !in 0..9) return
-        val xNorm = ((x / w) * 65535f).roundToInt().coerceIn(0, 65535)
-        val yNorm = ((y / h) * 65535f).roundToInt().coerceIn(0, 65535)
-        val frame = Protocol.encodeInputFrame(action, pointerId.toByte(), xNorm, yNorm)
+    private fun enqueueControlFrame(frame: ByteArray) {
         if (!txQueue.offer(frame)) {
             txQueue.poll()
             txQueue.offer(frame)
         }
+    }
+
+    private fun enqueueTouchFrame(action: Byte, pointerId: Int, x: Float, y: Float, w: Float, h: Float) {
+        if (pointerId !in 0..9) return
+        val xNorm = ((x / w) * 65535f).roundToInt().coerceIn(0, 65535)
+        val yNorm = ((y / h) * 65535f).roundToInt().coerceIn(0, 65535)
+        enqueueControlFrame(Protocol.encodeInputFrame(action, pointerId.toByte(), xNorm, yNorm))
     }
 
     private fun handleTouch(view: View, event: MotionEvent): Boolean {
@@ -399,12 +438,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         while (running) {
             val cfgPrefs = settings
             var socket: Socket? = null
+            var udpSock: DatagramSocket? = null
             var codec: MediaCodec? = null
             var drainThread: Thread? = null
             var txThread: Thread? = null
+            var decodeThread: Thread? = null
+            var udpThread: Thread? = null
             val sessionAlive = AtomicBoolean(true)
             val txLock = Any()
             val videoFrames = AtomicInteger(0)
+            val totalBlocks = AtomicInteger(0)
+            val lostBlocks = AtomicInteger(0)
             var authFailed = false
             try {
                 val s = connectSocket(cfgPrefs)
@@ -420,6 +464,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 val input = DataInputStream(BufferedInputStream(s.getInputStream(), 32 * 1024))
                 setOverlayStatus(R.string.status_connecting)
 
+                var udpKey: ByteArray? = null
                 if (cfgPrefs.useTls) {
                     synchronized(txLock) {
                         Protocol.writeAuth(out, cfgPrefs.pin)
@@ -434,6 +479,21 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                         throw IllegalStateException("PIN authentication rejected by host")
                     }
                     Log.i(TAG, "TLS + PIN authentication accepted")
+
+                    val ds = DatagramSocket(0).apply {
+                        receiveBufferSize = 512 * 1024
+                        soTimeout = 500
+                    }
+                    udpSock = ds
+                    synchronized(txLock) {
+                        Protocol.writeUdpSetup(out, ds.localPort)
+                    }
+                    val udpReply = Protocol.readFrame(input)
+                    if (udpReply.type != FrameType.UDP_SETUP || udpReply.payload.size != 16) {
+                        throw IllegalStateException("Invalid UDP_SETUP response (${udpReply.payload.size}B)")
+                    }
+                    udpKey = udpReply.payload
+                    Log.i(TAG, "UDP video channel ready on port ${ds.localPort} (AES-128-GCM + XOR-FEC)")
                 }
 
                 val (dpi, refreshMhz) = queryDpiAndRefreshMhz()
@@ -476,7 +536,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     throw IllegalArgumentException("Invalid CONFIG: $cfg")
                 }
 
-                val mime = if (cfg.codec == VideoCodec.HEVC) AppPrefs.MIME_HEVC else AppPrefs.MIME_AVC
+                val isHevc = cfg.codec == VideoCodec.HEVC
+                val mime = if (isHevc) AppPrefs.MIME_HEVC else AppPrefs.MIME_AVC
                 // Asignar codec antes de configure() para no fugar instancias OMX si falla.
                 val decoder = MediaCodec.createDecoderByType(mime)
                 codec = decoder
@@ -493,20 +554,135 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     "Decoder started: ${decoder.name} (${cfg.width}x${cfg.height}, rot=${cfg.rotationDeg}, mime=$mime)",
                 )
 
+                val framePeriodNs = if (refreshMhz > 0) {
+                    (1_000_000_000_000L / refreshMhz).coerceIn(8_000_000L, 33_333_333L)
+                } else {
+                    16_666_667L
+                }
                 drainThread = Thread({
                     val bufInfo = MediaCodec.BufferInfo()
+                    var lastRenderNs = 0L
                     while (running && sessionAlive.get()) {
                         try {
                             val outIdx = decoder.dequeueOutputBuffer(bufInfo, 10_000)
                             if (outIdx >= 0) {
-                                // El pts del host no usa el reloj de Android: renderizar ya.
-                                decoder.releaseOutputBuffer(outIdx, System.nanoTime())
+                                val nowNs = System.nanoTime()
+                                val renderNs = if (cfgPrefs.useTls) {
+                                    // Suaviza micro-jitter de red manteniendo ~1 cuadro de margen respecto al VSync.
+                                    maxOf(nowNs + framePeriodNs, lastRenderNs + framePeriodNs)
+                                        .coerceAtMost(nowNs + 2L * framePeriodNs)
+                                        .also { lastRenderNs = it }
+                                } else {
+                                    nowNs
+                                }
+                                decoder.releaseOutputBuffer(outIdx, renderNs)
                             }
                         } catch (_: IllegalStateException) {
                             break
                         }
                     }
                 }, "jmd-drain").apply { start() }
+
+                val videoQueue = ArrayBlockingQueue<VideoAu>(8)
+                decodeThread = Thread({
+                    while (running && sessionAlive.get()) {
+                        val au = try {
+                            videoQueue.poll(100, TimeUnit.MILLISECONDS)
+                        } catch (_: InterruptedException) {
+                            break
+                        } ?: continue
+                        try {
+                            var inIdx = -1
+                            while (running && sessionAlive.get() && inIdx < 0) {
+                                inIdx = decoder.dequeueInputBuffer(10_000)
+                            }
+                            if (inIdx < 0) break
+                            val inBuf = decoder.getInputBuffer(inIdx) ?: continue
+                            inBuf.clear()
+                            if (au.payload.size > inBuf.capacity()) {
+                                Log.w(TAG, "Dropping oversized AU: ${au.payload.size} > ${inBuf.capacity()}")
+                                decoder.queueInputBuffer(inIdx, 0, 0, au.ptsUs, 0)
+                                continue
+                            }
+                            inBuf.put(au.payload)
+                            decoder.queueInputBuffer(inIdx, 0, au.payload.size, au.ptsUs, 0)
+                        } catch (_: IllegalStateException) {
+                            break
+                        }
+                    }
+                }, "jmd-decode").apply { start() }
+
+                val activeKey = udpKey
+                val activeDs = udpSock
+                if (activeKey != null && activeDs != null) {
+                    udpThread = Thread({
+                        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                        val secretKey = SecretKeySpec(activeKey, "AES")
+                        val fecDecoder = FecDecoder(maxBlocks = 16)
+                        val rxBuf = ByteArray(2048)
+                        val pkt = DatagramPacket(rxBuf, rxBuf.size)
+                        var lastCompletedBlock = 0
+                        var awaitingKeyFrame = false
+                        var lastIdrReqNs = 0L
+
+                        fun maybeRequestIdr() {
+                            val nowNs = System.nanoTime()
+                            if (nowNs - lastIdrReqNs >= IDR_REQUEST_COOLDOWN_NS) {
+                                lastIdrReqNs = nowNs
+                                enqueueControlFrame(Protocol.encodeRequestIdrFrame())
+                            }
+                        }
+
+                        while (running && sessionAlive.get()) {
+                            try {
+                                pkt.setData(rxBuf, 0, rxBuf.size)
+                                activeDs.receive(pkt)
+                            } catch (_: SocketTimeoutException) {
+                                continue
+                            } catch (_: Exception) {
+                                break
+                            }
+                            val len = pkt.length
+                            if (len <= 12 + 16) continue
+                            val plain = try {
+                                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, rxBuf, 0, 12))
+                                cipher.doFinal(rxBuf, 12, len - 12)
+                            } catch (_: Exception) {
+                                continue
+                            }
+                            val shard = FecShard.decode(plain) ?: continue
+                            if (lastCompletedBlock > 0 && shard.blockId <= lastCompletedBlock) continue
+                            if (lastCompletedBlock > 0 && shard.blockId - lastCompletedBlock >= 3 && !awaitingKeyFrame) {
+                                awaitingKeyFrame = true
+                                maybeRequestIdr()
+                            }
+
+                            val full = fecDecoder.pushShard(shard) ?: continue
+                            if (full.size <= 8) continue
+                            if (lastCompletedBlock > 0 && shard.blockId > lastCompletedBlock + 1) {
+                                lostBlocks.addAndGet(shard.blockId - lastCompletedBlock - 1)
+                                awaitingKeyFrame = true
+                            }
+                            lastCompletedBlock = shard.blockId
+                            totalBlocks.incrementAndGet()
+
+                            val ptsUs = ByteBuffer.wrap(full, 0, 8).order(ByteOrder.BIG_ENDIAN).long
+                            val au = full.copyOfRange(8, full.size)
+                            if (awaitingKeyFrame) {
+                                if (!isKeyFrameAu(isHevc, au)) {
+                                    maybeRequestIdr()
+                                    continue
+                                }
+                                awaitingKeyFrame = false
+                            }
+                            videoFrames.incrementAndGet()
+                            if (!videoQueue.offer(VideoAu(ptsUs, au))) {
+                                awaitingKeyFrame = true
+                                maybeRequestIdr()
+                            }
+                        }
+                    }, "jmd-udp-rx").apply { start() }
+                }
 
                 txThread = Thread({
                     var lastPingNs = 0L
@@ -544,31 +720,26 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                             if (cfgPrefs.useTls) {
                                 val elapsedSec = ((nowNs - lastStatsNs) / 1e9).coerceAtLeast(0.1)
                                 val count = videoFrames.getAndSet(0)
+                                val okBlocks = totalBlocks.getAndSet(0)
+                                val badBlocks = lostBlocks.getAndSet(0)
                                 lastStatsNs = nowNs
                                 val rxFpsX10 = ((count / elapsedSec) * 10.0).roundToInt()
+                                val totalWin = okBlocks + badBlocks
+                                val lossPermille = if (totalWin > 0) {
+                                    ((badBlocks * 1000.0) / totalWin).roundToInt().coerceIn(0, 1000)
+                                } else {
+                                    0
+                                }
                                 synchronized(txLock) {
-                                    Protocol.writeFeedback(out, rttUs, 0, rxFpsX10)
+                                    Protocol.writeFeedback(out, rttUs, lossPermille, rxFpsX10)
                                 }
                             }
                         }
                         FrameType.VIDEO -> {
                             if (frame.payload.isEmpty()) continue
                             videoFrames.incrementAndGet()
-                            // No descartar AUs codificados: rompería la cadena de P-frames hasta el siguiente IDR.
-                            var inIdx = -1
-                            while (running && inIdx < 0) {
-                                inIdx = decoder.dequeueInputBuffer(10_000)
-                            }
-                            if (inIdx < 0) break
-                            val inBuf = decoder.getInputBuffer(inIdx) ?: continue
-                            inBuf.clear()
-                            if (frame.payload.size > inBuf.capacity()) {
-                                Log.w(TAG, "Dropping oversized AU: ${frame.payload.size} > ${inBuf.capacity()}")
-                                decoder.queueInputBuffer(inIdx, 0, 0, frame.ptsUs, 0)
-                                continue
-                            }
-                            inBuf.put(frame.payload)
-                            decoder.queueInputBuffer(inIdx, 0, frame.payload.size, frame.ptsUs, 0)
+                            // Por TCP/USB nunca descartamos P-frames: aplicamos backpressure limpia vía put().
+                            videoQueue.put(VideoAu(frame.ptsUs, frame.payload))
                         }
                     }
                 }
@@ -582,12 +753,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     setOverlayStatus(R.string.status_waiting)
                 }
                 txThread?.interrupt()
+                udpThread?.interrupt()
+                decodeThread?.interrupt()
                 drainThread?.interrupt()
+                runCatching { udpSock?.close() }
                 runCatching { codec?.stop() }
                 runCatching { codec?.release() }
                 runCatching { socket?.close() }
                 if (activeSocket === socket) activeSocket = null
                 txThread?.join(200)
+                udpThread?.join(200)
+                decodeThread?.join(200)
                 drainThread?.join(200)
             }
 

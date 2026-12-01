@@ -47,6 +47,8 @@ pub enum FrameType {
     Auth = 7,
     AuthResult = 8,
     Feedback = 9,
+    UdpSetup = 10,
+    RequestIdr = 11,
 }
 
 impl TryFrom<u8> for FrameType {
@@ -63,6 +65,8 @@ impl TryFrom<u8> for FrameType {
             7 => Ok(Self::Auth),
             8 => Ok(Self::AuthResult),
             9 => Ok(Self::Feedback),
+            10 => Ok(Self::UdpSetup),
+            11 => Ok(Self::RequestIdr),
             other => Err(ProtocolError::UnknownFrameType(other)),
         }
     }
@@ -666,6 +670,8 @@ mod tests {
         };
         assert_eq!(FrameHeader::decode(&auth_hdr.encode()), Ok(auth_hdr));
         assert_eq!(FrameType::try_from(8), Ok(FrameType::AuthResult));
+        assert_eq!(FrameType::try_from(10), Ok(FrameType::UdpSetup));
+        assert_eq!(FrameType::try_from(11), Ok(FrameType::RequestIdr));
 
         let fb = FeedbackPayload {
             rtt_us: 12_500,
