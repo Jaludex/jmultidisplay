@@ -78,9 +78,9 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 - [x] Bitrate adaptativo y recuperación de pérdidas (`AdaptiveBitrateController` AIMD activo en vivo sobre `FrameType::Feedback` y módulo XOR-FEC en `host/protocol/src/fec.rs` + `android/.../Fec.kt` con tests unitarios compartidos; detalles en `docs/benchmarks/wifi-vs-usb.md`).
 - [x] **Mejorar UI de Android para conexión dual (USB + inalámbrica):** texto de espera neutro en `MainActivity`, botón y pantalla dedicada de **Conexión USB** (guía paso a paso de Depuración USB y modo `127.0.0.1`), botón y pantalla dedicada de **Conexión inalámbrica** (descubrimiento mDNS, host/puerto, TLS, PIN y URI `jmd://`) junto a **Configuración**.
 - [x] **Mejorar UI de escritorio (Slint) con sección WiFi dedicada:** sección independiente **Conexión WiFi (LAN)** debajo de USB en `gui.rs`, con tarjeta destacada que muestra el PIN de emparejamiento en fuente grande (`24px`) al iniciar servidor WiFi.
-- [ ] **Mitigar tirones residuales en WiFi:**
-  - **Fase 1 (pipeline y presentación):** desacoplar lectura de red y `MediaCodec` en `MainActivity.kt` con cola acotada, Frame Pacing alineado a VSync y pacing de ráfagas en el host.
-  - **Fase 2 (transporte UDP cifrado + FEC):** mantener TCP+TLS solo para control (`HELLO`, `CONFIG`, `INPUT`, `Feedback`, `RequestIdr`) y enviar `VIDEO` por UDP cifrado (`AES-128-GCM`) fragmentado por MTU con XOR-FEC y solicitud inmediata de IDR.
+- [x] **Mitigar tirones residuales en WiFi:**
+  - **Fase 1 (pipeline y presentación):** lectura de red desacoplada de `MediaCodec` (`decodeThread` + `ArrayBlockingQueue(8)`), Frame Pacing respecto a `refreshMhz` en `drainThread` (`MainActivity.kt`) y pacing de ráfagas en host.
+  - **Fase 2 (transporte UDP cifrado + FEC):** TCP+TLS dedicado a control (`HELLO`, `CONFIG`, `INPUT`, `Feedback`, `UdpSetup`, `RequestIdr`) y `VIDEO` por UDP cifrado (`AES-128-GCM` con `ring` / `Cipher`) fragmentado por MTU con `XOR-FEC`, recuperación ante pérdida y `RequestIdr` automático (verificado en vivo con `--source test` a `60.0 fps` y `PING RTT` `5.21–7.62 ms` en `docs/benchmarks/wifi-vs-usb.md`; falta validación visual con `--source native` y pantalla desbloqueada).
 
 ## F7. Empaquetado y distribución
 

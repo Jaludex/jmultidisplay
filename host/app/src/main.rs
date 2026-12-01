@@ -29,7 +29,7 @@ use protocol::{
     AdaptiveBitrateController, CODEC_FLAG_HEVC, CONFIG_SIZE, CONFIG_V2_SIZE, DisplayPlan,
     FeedbackPayload, FrameType, HelloPayload, InputPayload, VideoCodec, plan_display,
 };
-use wifi::{PinRateLimiter, TransportReader, TransportWriter};
+use wifi::{PinRateLimiter, TransportReader, TransportWriter, UdpVideoSender};
 
 pub use platform::{InputInjector, InputMode, VirtualDisplay};
 
@@ -606,9 +606,29 @@ fn handle_client(
         (w, r)
     };
 
-    let (hdr, payload) = reader
-        .read_frame_blocking(Duration::from_secs(5))
-        .map_err(|e| format!("error leyendo HELLO: {e}"))?;
+    let mut udp_sender: Option<Arc<UdpVideoSender>> = None;
+    let (hdr, payload) = loop {
+        let (h, p) = reader
+            .read_frame_blocking(Duration::from_secs(5))
+            .map_err(|e| format!("error leyendo HELLO: {e}"))?;
+        if h.frame_type == FrameType::UdpSetup && wifi_ctx.is_some() && udp_sender.is_none() {
+            if p.len() != 2 {
+                return Err(format!("UDP_SETUP inválido ({} bytes)", p.len()));
+            }
+            let client_port = u16::from_be_bytes([p[0], p[1]]);
+            if client_port == 0 {
+                return Err("puerto UDP inválido (0)".to_string());
+            }
+            let (sender, session_key) = UdpVideoSender::new(peer_ip, client_port)?;
+            writer
+                .write_frame(FrameType::UdpSetup, 0, &session_key)
+                .map_err(|e| format!("error enviando clave UDP_SETUP: {e}"))?;
+            println!("Canal UDP cifrado AES-128-GCM + XOR-FEC activo ({peer_ip}:{client_port})");
+            udp_sender = Some(Arc::new(sender));
+            continue;
+        }
+        break (h, p);
+    };
     if hdr.frame_type != FrameType::Hello {
         return Err(format!("primer mensaje inesperado: {:?}", hdr.frame_type));
     }
@@ -723,6 +743,7 @@ fn handle_client(
         .map_err(|_| "'sink' no es un AppSink".to_string())?;
 
     let writer_cb = writer.clone();
+    let udp_cb = udp_sender.clone();
     let dead = Arc::new(AtomicBool::new(false));
     let dead_cb = Arc::clone(&dead);
     let stop_cb = Arc::clone(session_stop);
@@ -742,7 +763,12 @@ fn handle_client(
                 let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
                 let pts_us = buffer.pts().map(|t| t.useconds()).unwrap_or(0);
 
-                if let Err(e) = writer_cb.write_frame(FrameType::Video, pts_us, map.as_slice()) {
+                let tx_res = if let Some(ref udp) = udp_cb {
+                    udp.send_au(pts_us, map.as_slice())
+                } else {
+                    writer_cb.write_frame(FrameType::Video, pts_us, map.as_slice())
+                };
+                if let Err(e) = tx_res {
                     eprintln!("Error enviando VIDEO: {e}");
                     dead_cb.store(true, Ordering::Relaxed);
                     return Err(gst::FlowError::Eos);
@@ -796,6 +822,7 @@ fn handle_client(
 
     let enc_elem = pipeline.by_name("enc");
     let mut aimd = AdaptiveBitrateController::new(bitrate_kbps, 2_500, bitrate_kbps);
+    let mut last_idr = Instant::now() - Duration::from_secs(1);
     let bus = pipeline.bus();
 
     while !is_stopped(session_stop) && !dead.load(Ordering::Relaxed) {
@@ -836,6 +863,15 @@ fn handle_client(
                                 }
                             }
                         }
+                    }
+                }
+                FrameType::RequestIdr => {
+                    if last_idr.elapsed() >= Duration::from_millis(250) {
+                        let kf = gst::event::CustomUpstream::new(
+                            gst::Structure::new_empty("GstForceKeyUnit"),
+                        );
+                        let _ = sink.send_event(kf);
+                        last_idr = Instant::now();
                     }
                 }
                 _ => {}

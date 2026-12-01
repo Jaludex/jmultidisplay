@@ -51,3 +51,15 @@ Tras detectar artefactos visuales en movimiento y picos de latencia (`2.2–2.7 
 | :--- | :--- | :--- | :--- |
 | **`--source test` (`quality` HEVC `1736x1088`)** | `56.9–60.0` (`60.0` estable) | `190.88 ms` *(antes `2231.95 ms`)* | `4.72–14.24 ms` *(picos `29.1–51.1 ms`)* |
 | **`--source native` (`quality` KDE Wayland HEVC)** | `44.1–50.5` *(escritorio estático)* | `36.06 ms` *(antes `2777.42 ms`)* | `4.20–7.69 ms` *(picos aislados `94.8–125.9 ms`)* |
+
+## 5. Transporte UDP cifrado (`AES-128-GCM` + `XOR-FEC`) y Frame Pacing (cierre F6)
+
+Para eliminar el *Head-of-Line blocking* de TCP y suavizar micro-tirones:
+- **Canal dual:** TCP+TLS queda reservado para señalización (`AUTH`, `UDP_SETUP`, `HELLO`, `CONFIG`, `INPUT`, `Feedback`, `REQUEST_IDR`) y `VIDEO` viaja por UDP cifrado por fragmento (`AES-128-GCM` con clave de sesión efímera de 16 B), fragmentado por MTU con paridad `XOR-FEC` y pacing de ráfagas en el host (`UdpVideoSender`).
+- **Cliente Android desacoplado:** recepción UDP + descifrado + reconstrucción FEC en hilo dedicado, cola `ArrayBlockingQueue(8)` hacia `decodeThread` (`MediaCodec`) y *Frame Pacing* respecto a `refreshMhz` en `drainThread`, más detección Annex-B de keyframes + `REQUEST_IDR` ante pérdida no recuperable.
+
+| Escenario WiFi UDP+FEC (`192.168.0.239`, host 2.4 GHz · tablet 5 GHz) | FPS Host (`TX`) | `PING RTT` arranque (canal TLS) | `PING RTT` estable (canal TLS) |
+| :--- | :--- | :--- | :--- |
+| **`--source test` (`quality` HEVC `1736x1088`)** | `57.5–60.0` (`60.0` estable) | `16.98 ms` *(antes `190.88 ms` TCP)* | `5.21–7.62 ms` *(sin picos en toda la ventana)* |
+
+*(Nota: la captura `--source native` sobre UDP quedó bloqueada en la prueba automatizada porque el escritorio KDE Wayland estaba bloqueado con `LockedHint=yes`; queda pendiente validar `--source native` visualmente con la sesión desbloqueada).*

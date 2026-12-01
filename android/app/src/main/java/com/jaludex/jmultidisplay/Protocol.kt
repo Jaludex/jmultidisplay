@@ -17,6 +17,8 @@ object FrameType {
     const val AUTH: Byte = 7
     const val AUTH_RESULT: Byte = 8
     const val FEEDBACK: Byte = 9
+    const val UDP_SETUP: Byte = 10
+    const val REQUEST_IDR: Byte = 11
 }
 
 data class Frame(
@@ -122,6 +124,16 @@ object Protocol {
         out.write(encodeFrame(FrameType.AUTH, 0L, bytes))
         out.flush()
     }
+
+    fun writeUdpSetup(out: OutputStream, udpPort: Int) {
+        val payload = ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN)
+            .putShort(udpPort.toShort())
+            .array()
+        out.write(encodeFrame(FrameType.UDP_SETUP, 0L, payload))
+        out.flush()
+    }
+
+    fun encodeRequestIdrFrame(): ByteArray = encodeFrame(FrameType.REQUEST_IDR, 0L, ByteArray(0))
 
     fun writeFeedback(out: OutputStream, rttUs: Long, lossPermille: Int, rxFpsX10: Int) {
         val payload = ByteBuffer.allocate(FEEDBACK_SIZE).order(ByteOrder.BIG_ENDIAN)
