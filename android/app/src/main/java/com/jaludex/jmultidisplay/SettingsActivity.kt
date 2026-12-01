@@ -27,6 +27,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,13 +72,21 @@ private fun ConnectionColumn(
     portText: String,
     allowHevc: Boolean,
     keepScreenOn: Boolean,
+    useTls: Boolean,
+    pin: String,
+    certFingerprint: String,
+    pairingUri: String,
     onHostChange: (String) -> Unit,
     onPortChange: (String) -> Unit,
     onAllowHevcChange: (Boolean) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
+    onUseTlsChange: (Boolean) -> Unit,
+    onPinChange: (String) -> Unit,
+    onCertFingerprintChange: (String) -> Unit,
+    onPairingUriChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = host,
             onValueChange = onHostChange,
@@ -92,6 +101,44 @@ private fun ConnectionColumn(
             label = { Text(stringResource(R.string.settings_port)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.settings_tls),
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+            )
+            Switch(checked = useTls, onCheckedChange = onUseTlsChange)
+        }
+
+        if (useTls) {
+            OutlinedTextField(
+                value = pin,
+                onValueChange = onPinChange,
+                label = { Text(stringResource(R.string.settings_pin)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = certFingerprint,
+                onValueChange = onCertFingerprintChange,
+                label = { Text(stringResource(R.string.settings_fp)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        OutlinedTextField(
+            value = pairingUri,
+            onValueChange = onPairingUriChange,
+            label = { Text(stringResource(R.string.settings_uri)) },
+            singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -126,10 +173,40 @@ private fun InfoAndGuideColumn(
     avcCaps: DecoderCaps?,
     hevcCaps: DecoderCaps?,
     noneText: String,
+    discoveredHosts: List<DiscoveredHost>,
+    onSelectHost: (DiscoveredHost) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_wifi_hosts),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (discoveredHosts.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.settings_wifi_scanning),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    for (item in discoveredHosts) {
+                        OutlinedButton(
+                            onClick = { onSelectHost(item) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("${item.serviceName} (${item.host}:${item.port})")
+                        }
+                    }
+                }
+            }
+        }
+
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -201,9 +278,44 @@ private fun SettingsScreen(
     var portText by remember { mutableStateOf(initial.port.toString()) }
     var allowHevc by remember { mutableStateOf(initial.allowHevc) }
     var keepScreenOn by remember { mutableStateOf(initial.keepScreenOn) }
+    var useTls by remember { mutableStateOf(initial.useTls) }
+    var pin by remember { mutableStateOf(initial.pin) }
+    var certFingerprint by remember { mutableStateOf(initial.certFingerprint) }
+    var pairingUri by remember { mutableStateOf("") }
+    var discoveredHosts by remember { mutableStateOf<List<DiscoveredHost>>(emptyList()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     val invalidMsg = stringResource(R.string.settings_invalid)
+    val tlsInvalidMsg = stringResource(R.string.settings_tls_invalid)
     val noneText = stringResource(R.string.settings_none)
+    val context = LocalContext.current
+
+    DisposableEffect(context) {
+        val discovery = WifiDiscovery(context) { updated -> discoveredHosts = updated }
+        discovery.start()
+        onDispose { discovery.stop() }
+    }
+
+    val onSelectDiscovered: (DiscoveredHost) -> Unit = { item ->
+        host = item.host
+        portText = item.port.toString()
+        if (item.fingerprint.isNotEmpty()) {
+            certFingerprint = item.fingerprint
+        }
+        useTls = true
+        errorMsg = null
+    }
+
+    val onPairingChange: (String) -> Unit = { raw ->
+        pairingUri = raw
+        AppPrefs.parsePairingUri(raw)?.let { parsed ->
+            host = parsed.host
+            portText = parsed.port.toString()
+            pin = parsed.pin
+            certFingerprint = parsed.fingerprint
+            useTls = true
+            errorMsg = null
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
@@ -231,16 +343,26 @@ private fun SettingsScreen(
                         portText = portText,
                         allowHevc = allowHevc,
                         keepScreenOn = keepScreenOn,
+                        useTls = useTls,
+                        pin = pin,
+                        certFingerprint = certFingerprint,
+                        pairingUri = pairingUri,
                         onHostChange = { host = it; errorMsg = null },
                         onPortChange = { portText = it.filter(Char::isDigit); errorMsg = null },
                         onAllowHevcChange = { allowHevc = it },
                         onKeepScreenOnChange = { keepScreenOn = it },
+                        onUseTlsChange = { useTls = it; errorMsg = null },
+                        onPinChange = { pin = it.filter(Char::isDigit); errorMsg = null },
+                        onCertFingerprintChange = { certFingerprint = it; errorMsg = null },
+                        onPairingUriChange = onPairingChange,
                         modifier = Modifier.weight(1f),
                     )
                     InfoAndGuideColumn(
                         avcCaps = avcCaps,
                         hevcCaps = hevcCaps,
                         noneText = noneText,
+                        discoveredHosts = discoveredHosts,
+                        onSelectHost = onSelectDiscovered,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -250,16 +372,26 @@ private fun SettingsScreen(
                     portText = portText,
                     allowHevc = allowHevc,
                     keepScreenOn = keepScreenOn,
+                    useTls = useTls,
+                    pin = pin,
+                    certFingerprint = certFingerprint,
+                    pairingUri = pairingUri,
                     onHostChange = { host = it; errorMsg = null },
                     onPortChange = { portText = it.filter(Char::isDigit); errorMsg = null },
                     onAllowHevcChange = { allowHevc = it },
                     onKeepScreenOnChange = { keepScreenOn = it },
+                    onUseTlsChange = { useTls = it; errorMsg = null },
+                    onPinChange = { pin = it.filter(Char::isDigit); errorMsg = null },
+                    onCertFingerprintChange = { certFingerprint = it; errorMsg = null },
+                    onPairingUriChange = onPairingChange,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 InfoAndGuideColumn(
                     avcCaps = avcCaps,
                     hevcCaps = hevcCaps,
                     noneText = noneText,
+                    discoveredHosts = discoveredHosts,
+                    onSelectHost = onSelectDiscovered,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -281,8 +413,12 @@ private fun SettingsScreen(
                     onClick = {
                         val trimmedHost = host.trim()
                         val parsedPort = portText.toIntOrNull()
+                        val normFp = AppPrefs.normalizeFingerprint(certFingerprint)
+                        val trimmedPin = pin.trim()
                         if (trimmedHost.isEmpty() || parsedPort == null || parsedPort !in 1..65535) {
                             errorMsg = invalidMsg
+                        } else if (useTls && (trimmedPin.isEmpty() || !AppPrefs.isValidFingerprint(normFp))) {
+                            errorMsg = tlsInvalidMsg
                         } else {
                             onSave(
                                 AppSettings(
@@ -290,6 +426,9 @@ private fun SettingsScreen(
                                     port = parsedPort,
                                     allowHevc = allowHevc,
                                     keepScreenOn = keepScreenOn,
+                                    useTls = useTls,
+                                    pin = trimmedPin,
+                                    certFingerprint = normFp,
                                 ),
                             )
                         }

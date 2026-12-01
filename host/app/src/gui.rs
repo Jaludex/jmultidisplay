@@ -78,6 +78,7 @@ struct Strings {
     btn_usb_guide: &'static str,
     usb_guide_title: &'static str,
     usb_guide_steps: &'static str,
+    wifi_chk: &'static str,
     sec_config: &'static str,
     lbl_mode: &'static str,
     lbl_orientation: &'static str,
@@ -133,6 +134,7 @@ fn tr(lang: Lang) -> &'static Strings {
             btn_usb_guide: "¿Cómo activar USB?",
             usb_guide_title: "Activar Depuración USB en Android / Fire OS",
             usb_guide_steps: "1. Abre Ajustes -> Acerca del dispositivo (o Información de la tablet).\n2. Pulsa 7 veces en «Número de compilación» hasta ver Opciones de desarrollador.\n3. Entra en Opciones de desarrollador y activa «Depuración USB».\n4. Conecta el cable USB y pulsa Permitir en el aviso RSA.",
+            wifi_chk: "WiFi local (mDNS + TLS + PIN)",
             sec_config: "Configuración",
             lbl_mode: "Modo:",
             lbl_orientation: "Orientación:",
@@ -208,6 +210,7 @@ fn tr(lang: Lang) -> &'static Strings {
             btn_usb_guide: "USB Guide",
             usb_guide_title: "Enable USB Debugging on Android / Fire OS",
             usb_guide_steps: "1. Open Settings -> About phone / tablet.\n2. Tap \"Build number\" 7 times until Developer options unlocks.\n3. Open Developer options and enable \"USB debugging\".\n4. Plug in the USB cable and tap Allow on the RSA prompt.",
+            wifi_chk: "Local WiFi (mDNS + TLS + PIN)",
             sec_config: "Configuration",
             lbl_mode: "Mode:",
             lbl_orientation: "Orientation:",
@@ -276,7 +279,7 @@ fn str_model<S: AsRef<str>>(items: &[S]) -> ModelRc<SharedString> {
 
 slint::slint! {
     #[edition = "1.19"]
-    import { Button, ComboBox, LineEdit, VerticalBox, HorizontalBox, GroupBox, ScrollView } from "std-widgets.slint";
+    import { Button, CheckBox, ComboBox, LineEdit, VerticalBox, HorizontalBox, GroupBox, ScrollView } from "std-widgets.slint";
 
     export component MainWindow inherits Window {
         title: root.t-window-title;
@@ -288,8 +291,10 @@ slint::slint! {
         in-out property <bool> server-running: false;
         in-out property <bool> onboarding-visible: false;
         in-out property <bool> usb-guide-visible: false;
+        in-out property <bool> wifi-mode: false;
         in-out property <int> lang-index: 0;
         in-out property <string> usb-devices: "";
+        in-out property <string> wifi-pairing-text: "";
         in-out property <string> status-text: "";
         in-out property <string> telemetry-text: "0.0 fps | 0 kbps";
         in-out property <int> device-index: 0;
@@ -316,6 +321,7 @@ slint::slint! {
         in-out property <string> t-btn-usb-guide: "USB Guide";
         in-out property <string> t-usb-guide-title: "";
         in-out property <string> t-usb-guide-steps: "";
+        in-out property <string> t-wifi-chk: "WiFi (TLS)";
         in-out property <string> t-sec-config: "Config";
         in-out property <string> t-lbl-mode: "Mode:";
         in-out property <string> t-lbl-orientation: "Orientation:";
@@ -468,6 +474,18 @@ slint::slint! {
                                         text: root.t-btn-usb-guide;
                                         clicked => { root.usb-guide-visible = !root.usb-guide-visible; }
                                     }
+                                }
+                                CheckBox {
+                                    text: root.t-wifi-chk;
+                                    checked <=> root.wifi-mode;
+                                    enabled: !root.server-running;
+                                }
+                                if root.wifi-pairing-text != "" : Text {
+                                    text: root.wifi-pairing-text;
+                                    color: #1d4ed8;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
                                 }
                                 if root.usb-guide-visible : Rectangle {
                                     border-radius: 6px;
@@ -732,6 +750,7 @@ fn apply_lang(win: &MainWindow, lang: Lang) {
     win.set_t_btn_usb_guide(s.btn_usb_guide.into());
     win.set_t_usb_guide_title(s.usb_guide_title.into());
     win.set_t_usb_guide_steps(s.usb_guide_steps.into());
+    win.set_t_wifi_chk(s.wifi_chk.into());
     win.set_t_sec_config(s.sec_config.into());
     win.set_t_lbl_mode(s.lbl_mode.into());
     win.set_t_lbl_orientation(s.lbl_orientation.into());
@@ -1133,6 +1152,10 @@ fn build_cfg_from_ui(win: &MainWindow, base: &HostConfig) -> HostConfig {
         .parse::<u32>()
         .ok()
         .filter(|v| (500..=100_000).contains(v));
+    if win.get_wifi_mode() {
+        cfg.wifi_mode = true;
+        cfg.host = "0.0.0.0".to_string();
+    }
     cfg
 }
 
@@ -1147,6 +1170,7 @@ fn toggle_server(win_weak: &slint::Weak<MainWindow>, state: &Arc<Mutex<ServerSta
         stop_server(state);
         if let Some(w) = win_weak.upgrade() {
             w.set_server_running(false);
+            w.set_wifi_pairing_text("".into());
             w.set_status_text(s.stopped.into());
             w.set_telemetry_text("0.0 fps | 0 kbps".into());
         }
@@ -1158,13 +1182,27 @@ fn toggle_server(win_weak: &slint::Weak<MainWindow>, state: &Arc<Mutex<ServerSta
     };
     save_current_device_profile(&w, state);
     let base_cfg = state.lock().unwrap().base_cfg.clone();
-    let cfg = build_cfg_from_ui(&w, &base_cfg);
+    let mut cfg = build_cfg_from_ui(&w, &base_cfg);
     w.set_server_running(true);
-    w.set_status_text(s.preparing_usb.into());
-
-    let usb_note = prepare_usb_devices(cfg.port, lang, None);
-    refresh_usb_and_profiles(&w, state);
-    w.set_status_text(usb_note.into());
+    if cfg.wifi_mode {
+        let pin = cfg
+            .pairing_pin
+            .clone()
+            .unwrap_or_else(crate::wifi::generate_ephemeral_pin);
+        cfg.pairing_pin = Some(pin.clone());
+        let ip = crate::wifi::detect_local_ipv4();
+        let fp_short = crate::wifi::load_or_generate_tls_identity(&ip)
+            .map(|id| id.fingerprint_hex[..12].to_string())
+            .unwrap_or_else(|_| "tls".to_string());
+        w.set_wifi_pairing_text(format!("{ip}:{} · PIN: {pin} · FP: {fp_short}...", cfg.port).into());
+        w.set_status_text(format!("WiFi TLS {ip}:{}", cfg.port).into());
+    } else {
+        w.set_wifi_pairing_text("".into());
+        w.set_status_text(s.preparing_usb.into());
+        let usb_note = prepare_usb_devices(cfg.port, lang, None);
+        refresh_usb_and_profiles(&w, state);
+        w.set_status_text(usb_note.into());
+    }
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop_flag);

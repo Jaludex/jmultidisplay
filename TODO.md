@@ -73,9 +73,12 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 
 ## F6. Red local (WiFi)
 
-- [ ] Descubrimiento por mDNS (`mdns-sd` / `NsdManager`).
-- [ ] Emparejamiento con PIN/QR y cifrado TLS (`rustls`).
-- [ ] Bitrate adaptativo y recuperación de pérdidas (FEC/RTP, inspirado en técnicas de Sunshine sin copiar código GPL).
+- [x] Descubrimiento por mDNS (`mdns-sd` en `host/app/src/wifi.rs` / `NsdManager` en `WifiDiscovery.kt`; verificado en LAN con `avahi-browse -rt _jmultidisplay._tcp`).
+- [x] Emparejamiento con PIN/QR y cifrado TLS (`rustls` con ECDSA P-256 `0o600`, pinning SHA-256 en Android, URI `jmd://` + QR ASCII, verificación de PIN en tiempo constante y rate limiting; pruebas en `docs/benchmarks/wifi-vs-usb.md`).
+- [x] Bitrate adaptativo y recuperación de pérdidas (`AdaptiveBitrateController` AIMD activo en vivo sobre `FrameType::Feedback` y módulo XOR-FEC en `host/protocol/src/fec.rs` + `android/.../Fec.kt` con tests unitarios compartidos; detalles en `docs/benchmarks/wifi-vs-usb.md`).
+- [ ] **Mejorar UI de Android para conexión dual (USB + inalámbrica):** actualizar el texto de espera en `MainActivity` para que no mencione únicamente conexión USB, y mover todo lo relacionado a conexión por red (descubrimiento mDNS, host/puerto, TLS, PIN y URI/QR) a una pantalla dedicada de **Conexión inalámbrica** con su propio botón junto al de **Configuración** en la pantalla base.
+- [ ] **Mejorar UI de escritorio (Slint) con sección WiFi dedicada:** sacar el modo WiFi de la sección USB a su propia sección **WiFi** debajo de la de USB, y mostrar ahí el PIN de emparejamiento de forma prominente y legible (fuente grande / tarjeta dedicada en lugar del texto pequeño actual).
+- [ ] **Mitigar tirones residuales en WiFi:** investigar y aplicar una solución contra el *head-of-line blocking* de TCP y los picos de jitter de radio (p. ej. transporte UDP/DTLS aprovechando el XOR-FEC ya implementado, *intra-refresh* en lugar de ráfagas IDR y/o pacing de envío).
 
 ## F7. Empaquetado y distribución
 
