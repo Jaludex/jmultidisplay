@@ -420,13 +420,19 @@ fn build_pipeline_desc(
             "{} bitrate={bitrate_kbps} low-latency=true gop-size=60 bframes=0",
             enc.factory
         ),
-        EncoderKind::Openh264 => format!(
-            "{} usage-type=screen complexity=low rate-control=bitrate \
-             bitrate={} gop-size=60 enable-frame-skip=false ! \
-             video/x-h264,profile=constrained-baseline",
-            enc.factory,
-            u64::from(bitrate_kbps) * 1000
-        ),
+        EncoderKind::Openh264 => {
+            let threads = std::thread::available_parallelism()
+                .map(|n| n.get().clamp(1, 4))
+                .unwrap_or(2);
+            format!(
+                "{} usage-type=screen complexity=low rate-control=bitrate \
+                 bitrate={} gop-size=60 enable-frame-skip=false \
+                 multi-thread={threads} slice-mode=auto ! \
+                 video/x-h264,profile=constrained-baseline",
+                enc.factory,
+                u64::from(bitrate_kbps) * 1000
+            )
+        }
     };
 
     let parser_caps = match enc.codec {

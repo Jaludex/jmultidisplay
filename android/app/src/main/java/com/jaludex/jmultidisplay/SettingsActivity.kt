@@ -1,9 +1,12 @@
 package com.jaludex.jmultidisplay
 
+import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -62,37 +66,21 @@ class SettingsActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SettingsScreen(
-    initial: AppSettings,
-    avcCaps: DecoderCaps?,
-    hevcCaps: DecoderCaps?,
-    onSave: (AppSettings) -> Unit,
-    onCancel: () -> Unit,
+private fun ConnectionColumn(
+    host: String,
+    portText: String,
+    allowHevc: Boolean,
+    keepScreenOn: Boolean,
+    onHostChange: (String) -> Unit,
+    onPortChange: (String) -> Unit,
+    onAllowHevcChange: (Boolean) -> Unit,
+    onKeepScreenOnChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    var host by remember { mutableStateOf(initial.host) }
-    var portText by remember { mutableStateOf(initial.port.toString()) }
-    var allowHevc by remember { mutableStateOf(initial.allowHevc) }
-    var keepScreenOn by remember { mutableStateOf(initial.keepScreenOn) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    val invalidMsg = stringResource(R.string.settings_invalid)
-    val noneText = stringResource(R.string.settings_none)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.settings_title),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-        )
-
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
             value = host,
-            onValueChange = { host = it; errorMsg = null },
+            onValueChange = onHostChange,
             label = { Text(stringResource(R.string.settings_host)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -100,7 +88,7 @@ private fun SettingsScreen(
 
         OutlinedTextField(
             value = portText,
-            onValueChange = { portText = it.filter(Char::isDigit); errorMsg = null },
+            onValueChange = onPortChange,
             label = { Text(stringResource(R.string.settings_port)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -116,7 +104,7 @@ private fun SettingsScreen(
                 text = stringResource(R.string.settings_hevc),
                 modifier = Modifier.weight(1f).padding(end = 12.dp),
             )
-            Switch(checked = allowHevc, onCheckedChange = { allowHevc = it })
+            Switch(checked = allowHevc, onCheckedChange = onAllowHevcChange)
         }
 
         Row(
@@ -128,9 +116,20 @@ private fun SettingsScreen(
                 text = stringResource(R.string.settings_keep_on),
                 modifier = Modifier.weight(1f).padding(end = 12.dp),
             )
-            Switch(checked = keepScreenOn, onCheckedChange = { keepScreenOn = it })
+            Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
         }
+    }
+}
 
+@Composable
+private fun InfoAndGuideColumn(
+    avcCaps: DecoderCaps?,
+    hevcCaps: DecoderCaps?,
+    noneText: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -152,39 +151,153 @@ private fun SettingsScreen(
             }
         }
 
-        if (errorMsg != null) {
-            Text(text = errorMsg!!, color = MaterialTheme.colorScheme.error)
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.settings_cancel))
-            }
-            Button(
-                onClick = {
-                    val trimmedHost = host.trim()
-                    val parsedPort = portText.toIntOrNull()
-                    if (trimmedHost.isEmpty() || parsedPort == null || parsedPort !in 1..65535) {
-                        errorMsg = invalidMsg
-                    } else {
-                        onSave(
-                            AppSettings(
-                                host = trimmedHost,
-                                port = parsedPort,
-                                allowHevc = allowHevc,
-                                keepScreenOn = keepScreenOn,
-                            ),
-                        )
-                    }
-                },
-                modifier = Modifier.weight(1f),
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(stringResource(R.string.settings_save))
+                Text(
+                    text = stringResource(R.string.settings_usb_guide_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.settings_usb_guide_steps),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(
+                    onClick = {
+                        val candidates = listOf(
+                            Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+                            Settings.ACTION_DEVICE_INFO_SETTINGS,
+                            Settings.ACTION_SETTINGS,
+                        )
+                        for (action in candidates) {
+                            try {
+                                context.startActivity(Intent(action))
+                                break
+                            } catch (_: Exception) {
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.settings_open_dev_options))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    initial: AppSettings,
+    avcCaps: DecoderCaps?,
+    hevcCaps: DecoderCaps?,
+    onSave: (AppSettings) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var host by remember { mutableStateOf(initial.host) }
+    var portText by remember { mutableStateOf(initial.port.toString()) }
+    var allowHevc by remember { mutableStateOf(initial.allowHevc) }
+    var keepScreenOn by remember { mutableStateOf(initial.keepScreenOn) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    val invalidMsg = stringResource(R.string.settings_invalid)
+    val noneText = stringResource(R.string.settings_none)
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+
+            if (wide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    ConnectionColumn(
+                        host = host,
+                        portText = portText,
+                        allowHevc = allowHevc,
+                        keepScreenOn = keepScreenOn,
+                        onHostChange = { host = it; errorMsg = null },
+                        onPortChange = { portText = it.filter(Char::isDigit); errorMsg = null },
+                        onAllowHevcChange = { allowHevc = it },
+                        onKeepScreenOnChange = { keepScreenOn = it },
+                        modifier = Modifier.weight(1f),
+                    )
+                    InfoAndGuideColumn(
+                        avcCaps = avcCaps,
+                        hevcCaps = hevcCaps,
+                        noneText = noneText,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                ConnectionColumn(
+                    host = host,
+                    portText = portText,
+                    allowHevc = allowHevc,
+                    keepScreenOn = keepScreenOn,
+                    onHostChange = { host = it; errorMsg = null },
+                    onPortChange = { portText = it.filter(Char::isDigit); errorMsg = null },
+                    onAllowHevcChange = { allowHevc = it },
+                    onKeepScreenOnChange = { keepScreenOn = it },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                InfoAndGuideColumn(
+                    avcCaps = avcCaps,
+                    hevcCaps = hevcCaps,
+                    noneText = noneText,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (errorMsg != null) {
+                Text(text = errorMsg!!, color = MaterialTheme.colorScheme.error)
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_cancel))
+                }
+                Button(
+                    onClick = {
+                        val trimmedHost = host.trim()
+                        val parsedPort = portText.toIntOrNull()
+                        if (trimmedHost.isEmpty() || parsedPort == null || parsedPort !in 1..65535) {
+                            errorMsg = invalidMsg
+                        } else {
+                            onSave(
+                                AppSettings(
+                                    host = trimmedHost,
+                                    port = parsedPort,
+                                    allowHevc = allowHevc,
+                                    keepScreenOn = keepScreenOn,
+                                ),
+                            )
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.settings_save))
+                }
             }
         }
     }

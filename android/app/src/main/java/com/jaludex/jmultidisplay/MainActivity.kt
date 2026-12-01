@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Build
@@ -53,6 +55,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: SurfaceView
     private lateinit var overlayBox: LinearLayout
     private lateinit var statusOverlay: TextView
+    private lateinit var targetOverlay: TextView
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,13 +69,32 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             holder.addCallback(this@MainActivity)
             setOnTouchListener { view, event -> handleTouch(view, event) }
         }
+        val titleView = TextView(this).apply {
+            text = getString(R.string.app_name)
+            setTextColor(0xFFF8FAFC.toInt())
+            textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
+        }
         statusOverlay = TextView(this).apply {
             text = getString(R.string.status_waiting)
-            setTextColor(Color.WHITE)
-            textSize = 16f
+            setTextColor(0xFFE2E8F0.toInt())
+            textSize = 14f
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        targetOverlay = TextView(this).apply {
+            text = "${settings.host}:${settings.port}"
+            setTextColor(0xFF94A3B8.toInt())
+            textSize = 12f
         }
         val settingsBtn = Button(this).apply {
             text = getString(R.string.btn_settings)
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            background = GradientDrawable().apply {
+                setColor(0xFF2563EB.toInt())
+                cornerRadius = dp(10).toFloat()
+            }
+            setPadding(dp(20), dp(10), dp(20), dp(10))
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
             }
@@ -78,15 +102,33 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         overlayBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(0xCC111827.toInt())
-            setPadding(36, 24, 36, 20)
-            addView(statusOverlay)
+            background = GradientDrawable().apply {
+                setColor(0xD9111827.toInt())
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), 0xFF334155.toInt())
+            }
+            setPadding(dp(28), dp(22), dp(28), dp(22))
+            addView(titleView)
+            addView(
+                statusOverlay,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(6) },
+            )
+            addView(
+                targetOverlay,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(4) },
+            )
             addView(
                 settingsBtn,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = 16 },
+                ).apply { topMargin = dp(14) },
             )
         }
         val root = FrameLayout(this).apply {
@@ -117,6 +159,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             updated.port != settings.port ||
             updated.allowHevc != settings.allowHevc
         settings = updated
+        targetOverlay.text = "${updated.host}:${updated.port}"
         applyKeepScreenOn(updated.keepScreenOn)
         val surf = activeSurface
         if (connChanged && surf != null && surfaceWidth > 0 && surfaceHeight > 0) {
