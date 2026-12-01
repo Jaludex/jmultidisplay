@@ -425,7 +425,7 @@ fn build_pipeline_desc(
             };
             format!(
                 "{} name=enc tune=ultra-low-latency preset=p3 zerolatency=true \
-                 rc-mode=cbr bitrate={bitrate_kbps}{vbv_opt} gop-size=120 bframes=0 repeat-sequence-header=true",
+                 rc-mode=cbr bitrate={bitrate_kbps}{vbv_opt} gop-size=-1 bframes=0 repeat-sequence-header=true",
                 enc.factory
             )
         }
