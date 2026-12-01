@@ -449,6 +449,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             val videoFrames = AtomicInteger(0)
             val totalBlocks = AtomicInteger(0)
             val lostBlocks = AtomicInteger(0)
+            val udpFecRecovered = AtomicInteger(0)
+            val idrRequests = AtomicInteger(0)
             var authFailed = false
             try {
                 val s = connectSocket(cfgPrefs)
@@ -483,6 +485,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     val ds = DatagramSocket(0).apply {
                         receiveBufferSize = 512 * 1024
                         soTimeout = 500
+                        runCatching { trafficClass = 0x88 } // DSCP AF41 / WMM AC_VI (Video)
                     }
                     udpSock = ds
                     synchronized(txLock) {
@@ -568,9 +571,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                             if (outIdx >= 0) {
                                 val nowNs = System.nanoTime()
                                 val renderNs = if (cfgPrefs.useTls) {
-                                    // Suaviza micro-jitter de red manteniendo ~1 cuadro de margen respecto al VSync.
-                                    maxOf(nowNs + framePeriodNs, lastRenderNs + framePeriodNs)
-                                        .coerceAtMost(nowNs + 2L * framePeriodNs)
+                                    // Suaviza picos de jitter WiFi (~25 ms de colchón respecto al VSync).
+                                    val cushionNs = (framePeriodNs * 3L) / 2L
+                                    maxOf(nowNs + cushionNs, lastRenderNs + framePeriodNs)
+                                        .coerceAtMost(nowNs + 3L * framePeriodNs)
                                         .also { lastRenderNs = it }
                                 } else {
                                     nowNs
@@ -629,6 +633,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                             val nowNs = System.nanoTime()
                             if (nowNs - lastIdrReqNs >= IDR_REQUEST_COOLDOWN_NS) {
                                 lastIdrReqNs = nowNs
+                                idrRequests.incrementAndGet()
                                 enqueueControlFrame(Protocol.encodeRequestIdrFrame())
                             }
                         }
@@ -657,7 +662,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                                 maybeRequestIdr()
                             }
 
+                            val prevFecRec = fecDecoder.recoveredBlocks
                             val full = fecDecoder.pushShard(shard) ?: continue
+                            if (fecDecoder.recoveredBlocks > prevFecRec) {
+                                udpFecRecovered.incrementAndGet()
+                            }
                             if (full.size <= 8) continue
                             if (lastCompletedBlock > 0 && shard.blockId > lastCompletedBlock + 1) {
                                 lostBlocks.addAndGet(shard.blockId - lastCompletedBlock - 1)
@@ -722,6 +731,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                                 val count = videoFrames.getAndSet(0)
                                 val okBlocks = totalBlocks.getAndSet(0)
                                 val badBlocks = lostBlocks.getAndSet(0)
+                                val fecRec = udpFecRecovered.getAndSet(0)
+                                val idrReq = idrRequests.getAndSet(0)
                                 lastStatsNs = nowNs
                                 val rxFpsX10 = ((count / elapsedSec) * 10.0).roundToInt()
                                 val totalWin = okBlocks + badBlocks
@@ -730,6 +741,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                                 } else {
                                     0
                                 }
+                                Log.i(
+                                    TAG,
+                                    String.format(
+                                        Locale.US,
+                                        "UDP RX: %.1f fps | fec_rec=%d | lost=%d | idr_req=%d",
+                                        rxFpsX10 / 10.0,
+                                        fecRec,
+                                        badBlocks,
+                                        idrReq,
+                                    ),
+                                )
                                 synchronized(txLock) {
                                     Protocol.writeFeedback(out, rttUs, lossPermille, rxFpsX10)
                                 }

@@ -61,5 +61,6 @@ Para eliminar el *Head-of-Line blocking* de TCP y suavizar micro-tirones:
 | Escenario WiFi UDP+FEC (`192.168.0.239`, host 2.4 GHz · tablet 5 GHz) | FPS Host (`TX`) | `PING RTT` arranque (canal TLS) | `PING RTT` estable (canal TLS) |
 | :--- | :--- | :--- | :--- |
 | **`--source test` (`quality` HEVC `1736x1088`)** | `57.5–60.0` (`60.0` estable) | `16.98 ms` *(antes `190.88 ms` TCP)* | `5.21–7.62 ms` *(sin picos en toda la ventana)* |
+| **`--source test` (`quality` HEVC + FEC intercalado `p≤4` + Frame Pacing ~25 ms)** | `56.9–60.0` (`60.0` estable · `UDP RX ~60 fps`) | `5.37 ms` | `5.11–8.61 ms` (`fec_rec=0 \| lost=0 \| idr_req=0`) |
 
-*(Nota: la captura `--source native` sobre UDP quedó bloqueada en la prueba automatizada porque el escritorio KDE Wayland estaba bloqueado con `LockedHint=yes`; queda pendiente validar `--source native` visualmente con la sesión desbloqueada).*
+*(Nota sobre micro-pausas en la prueba con `wlo1`: el portátil estaba en WiFi `2.4 GHz` a `25.8 MBit/s` PHY con `iw dev wlo1 get power_save -> on`, produciendo dos picos de radio cada `6 s` de `107.6 ms` y `133.0 ms` absorbidos sin pérdida de bloques; se añadió además marcado QoS WMM Video `0x88` en los sockets UDP de host y Android. La captura `--source native` por CLI quedó retenida en `xdg-desktop-portal` `Start`, pendiente de validación visual directa desde la sesión interactiva).*

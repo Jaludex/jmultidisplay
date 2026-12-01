@@ -172,6 +172,21 @@ class ProtocolTest {
         assertEquals(FrameType.REQUEST_IDR, idrFrame.type)
         assertEquals(0, idrFrame.payload.size)
 
+        // Ráfaga de 4 pérdidas consecutivas con FEC intercalado (k=12, p=4).
+        val burstPayload = ByteArray(13_500) { ((it * 29 + 7) % 253).toByte() }
+        val burstShards = FecCodec.encodeBlockInterleaved(99, burstPayload, 12, 4)
+        assertEquals(16, burstShards.size)
+        val burstDec = FecDecoder(4)
+        var burstOut: ByteArray? = null
+        for (idx in burstShards.indices) {
+            if (idx in 3..6) continue
+            val wire = burstShards[idx].encode()
+            val res = burstDec.pushShard(FecShard.decode(wire)!!)
+            if (res != null) burstOut = res
+        }
+        assertArrayEquals(burstPayload, burstOut)
+        assertEquals(1, burstDec.recoveredBlocks)
+
         // Detección Annex-B de keyframes H.264 (NAL 5 / 7) y HEVC (NAL 19 / 20 / 32).
         val h264Idr = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x65, 0x88.toByte())
         val h264P = byteArrayOf(0x00, 0x00, 0x01, 0x41, 0x9a.toByte())
