@@ -75,6 +75,9 @@ struct Strings {
     profile_saved: &'static str,
     btn_refresh: &'static str,
     btn_connect: &'static str,
+    btn_usb_guide: &'static str,
+    usb_guide_title: &'static str,
+    usb_guide_steps: &'static str,
     sec_config: &'static str,
     lbl_mode: &'static str,
     lbl_orientation: &'static str,
@@ -114,7 +117,7 @@ struct Strings {
 fn tr(lang: Lang) -> &'static Strings {
     match lang {
         Lang::Es => &Strings {
-            window_title: "jmultidisplay — Pantalla secundaria USB",
+            window_title: "JMultiDisplay — Pantalla secundaria USB",
             subtitle: "Extensor de pantalla de baja latencia por USB",
             badge_running: "ACTIVO",
             badge_stopped: "DETENIDO",
@@ -127,6 +130,9 @@ fn tr(lang: Lang) -> &'static Strings {
             profile_saved: "guardado",
             btn_refresh: "Refrescar USB",
             btn_connect: "Conectar USB ahora",
+            btn_usb_guide: "¿Cómo activar USB?",
+            usb_guide_title: "Activar Depuración USB en Android / Fire OS",
+            usb_guide_steps: "1. Abre Ajustes -> Acerca del dispositivo (o Información de la tablet).\n2. Pulsa 7 veces en «Número de compilación» hasta ver Opciones de desarrollador.\n3. Entra en Opciones de desarrollador y activa «Depuración USB».\n4. Conecta el cable USB y pulsa Permitir en el aviso RSA.",
             sec_config: "Configuración",
             lbl_mode: "Modo:",
             lbl_orientation: "Orientación:",
@@ -186,7 +192,7 @@ fn tr(lang: Lang) -> &'static Strings {
             ],
         },
         Lang::En => &Strings {
-            window_title: "jmultidisplay — USB Secondary Display",
+            window_title: "JMultiDisplay — USB Secondary Display",
             subtitle: "Low-latency USB display extender",
             badge_running: "ACTIVE",
             badge_stopped: "STOPPED",
@@ -199,6 +205,9 @@ fn tr(lang: Lang) -> &'static Strings {
             profile_saved: "saved",
             btn_refresh: "Refresh USB",
             btn_connect: "Connect USB now",
+            btn_usb_guide: "USB Guide",
+            usb_guide_title: "Enable USB Debugging on Android / Fire OS",
+            usb_guide_steps: "1. Open Settings -> About phone / tablet.\n2. Tap \"Build number\" 7 times until Developer options unlocks.\n3. Open Developer options and enable \"USB debugging\".\n4. Plug in the USB cable and tap Allow on the RSA prompt.",
             sec_config: "Configuration",
             lbl_mode: "Mode:",
             lbl_orientation: "Orientation:",
@@ -267,15 +276,18 @@ fn str_model<S: AsRef<str>>(items: &[S]) -> ModelRc<SharedString> {
 
 slint::slint! {
     #[edition = "1.19"]
-    import { Button, ComboBox, LineEdit, VerticalBox, HorizontalBox, GroupBox } from "std-widgets.slint";
+    import { Button, ComboBox, LineEdit, VerticalBox, HorizontalBox, GroupBox, ScrollView } from "std-widgets.slint";
 
     export component MainWindow inherits Window {
         title: root.t-window-title;
-        preferred-width: 560px;
-        preferred-height: 700px;
+        preferred-width: 780px;
+        preferred-height: 480px;
+        min-width: 680px;
+        min-height: 420px;
 
         in-out property <bool> server-running: false;
         in-out property <bool> onboarding-visible: false;
+        in-out property <bool> usb-guide-visible: false;
         in-out property <int> lang-index: 0;
         in-out property <string> usb-devices: "";
         in-out property <string> status-text: "";
@@ -290,7 +302,7 @@ slint::slint! {
         in-out property <string> bitrate-text: "";
 
         // Traducciones dinámicas
-        in-out property <string> t-window-title: "jmultidisplay";
+        in-out property <string> t-window-title: "JMultiDisplay";
         in-out property <string> t-subtitle: "";
         in-out property <string> t-badge-running: "ACTIVE";
         in-out property <string> t-badge-stopped: "STOPPED";
@@ -301,6 +313,9 @@ slint::slint! {
         in-out property <string> t-lbl-profile: "Profile:";
         in-out property <string> t-btn-refresh: "Refresh";
         in-out property <string> t-btn-connect: "Connect";
+        in-out property <string> t-btn-usb-guide: "USB Guide";
+        in-out property <string> t-usb-guide-title: "";
+        in-out property <string> t-usb-guide-steps: "";
         in-out property <string> t-sec-config: "Config";
         in-out property <string> t-lbl-mode: "Mode:";
         in-out property <string> t-lbl-orientation: "Orientation:";
@@ -339,24 +354,27 @@ slint::slint! {
         callback quit-app();
 
         VerticalBox {
-            padding: 16px;
-            spacing: 10px;
+            padding: 12px;
+            spacing: 8px;
 
-            // Cabecera con insignia de estado y selector de idioma
+            // Cabecera compacta con insignia de estado y selector de idioma
             HorizontalBox {
+                padding: 0px;
                 spacing: 10px;
-                VerticalLayout {
-                    spacing: 2px;
+                HorizontalLayout {
+                    spacing: 8px;
                     horizontal-stretch: 1;
                     Text {
-                        text: "jmultidisplay";
-                        font-size: 18px;
+                        text: "JMultiDisplay";
+                        font-size: 17px;
                         font-weight: 700;
+                        vertical-alignment: center;
                     }
                     Text {
-                        text: root.t-subtitle;
+                        text: "· " + root.t-subtitle;
                         font-size: 12px;
                         opacity: 0.72;
+                        vertical-alignment: center;
                     }
                 }
                 Rectangle {
@@ -382,28 +400,20 @@ slint::slint! {
             }
 
             if root.onboarding-visible : Rectangle {
-                border-radius: 8px;
+                border-radius: 6px;
                 background: #eff6ff;
                 border-width: 1px;
                 border-color: #93c5fd;
                 HorizontalBox {
-                    padding: 10px;
+                    padding: 6px;
                     spacing: 8px;
-                    VerticalLayout {
-                        spacing: 2px;
+                    Text {
                         horizontal-stretch: 1;
-                        Text {
-                            text: root.t-onboarding-title;
-                            color: #1e3a8a;
-                            font-weight: 700;
-                            font-size: 12px;
-                        }
-                        Text {
-                            text: root.t-onboarding-steps;
-                            color: #1e40af;
-                            font-size: 11px;
-                            wrap: word-wrap;
-                        }
+                        text: root.t-onboarding-title + ": " + root.t-onboarding-steps;
+                        color: #1e40af;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
                     }
                     Button {
                         text: root.t-onboarding-dismiss;
@@ -412,195 +422,269 @@ slint::slint! {
                 }
             }
 
-            GroupBox {
-                title: root.t-sec-usb;
-                VerticalBox {
-                    spacing: 6px;
-                    Text {
-                        text: root.usb-devices;
-                        wrap: word-wrap;
-                    }
-                    HorizontalBox {
-                        Text { text: root.t-lbl-profile; vertical-alignment: center; min-width: 115px; }
-                        ComboBox {
-                            model: root.m-devices;
-                            current-index <=> root.device-index;
-                            enabled: !root.server-running;
-                            selected => { root.device-changed(root.device-index); }
-                        }
-                    }
-                    HorizontalBox {
+            // Cuerpo principal en 2 columnas dentro de ScrollView para pantallas de poca altura
+            ScrollView {
+                vertical-stretch: 1;
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: stretch;
+
+                    // Columna izquierda: USB + Estado/telemetría
+                    VerticalLayout {
+                        horizontal-stretch: 1;
                         spacing: 8px;
-                        Button {
-                            text: root.t-btn-refresh;
-                            clicked => { root.refresh-usb(); }
-                        }
-                        Button {
-                            text: root.t-btn-connect;
-                            clicked => { root.prepare-usb(); }
-                        }
-                    }
-                }
-            }
 
-            GroupBox {
-                title: root.t-sec-config;
-                VerticalBox {
-                    spacing: 8px;
-                    HorizontalBox {
-                        Text { text: root.t-lbl-mode; vertical-alignment: center; min-width: 115px; }
-                        ComboBox {
-                            model: root.m-modes;
-                            current-index <=> root.mode-index;
-                            enabled: !root.server-running;
-                            selected => { root.config-changed(); }
-                        }
-                    }
-                    HorizontalBox {
-                        Text { text: root.t-lbl-orientation; vertical-alignment: center; min-width: 115px; }
-                        ComboBox {
-                            model: root.m-orientations;
-                            current-index <=> root.orientation-index;
-                            enabled: !root.server-running;
-                            selected => { root.config-changed(); }
-                        }
-                    }
-                    HorizontalBox {
-                        Text { text: root.t-lbl-input; vertical-alignment: center; min-width: 115px; }
-                        ComboBox {
-                            model: root.m-inputs;
-                            current-index <=> root.input-index;
-                            enabled: !root.server-running;
-                            selected => { root.config-changed(); }
-                        }
-                    }
-                    HorizontalBox {
-                        Text { text: root.t-lbl-encoder; vertical-alignment: center; min-width: 115px; }
-                        ComboBox {
-                            model: root.m-encoders;
-                            current-index <=> root.encoder-index;
-                            enabled: !root.server-running;
-                            selected => { root.config-changed(); }
-                        }
-                    }
-                    HorizontalBox {
-                        Text { text: root.t-lbl-codec; vertical-alignment: center; min-width: 115px; }
-                        ComboBox {
-                            model: root.m-codecs;
-                            current-index <=> root.codec-index;
-                            enabled: !root.server-running;
-                            selected => { root.config-changed(); }
-                        }
-                    }
-                    HorizontalBox {
-                        Text { text: root.t-lbl-bitrate; vertical-alignment: center; min-width: 115px; }
-                        LineEdit {
-                            text <=> root.bitrate-text;
-                            placeholder-text: root.t-bitrate-placeholder;
-                            enabled: !root.server-running;
-                            edited => { root.config-changed(); }
-                        }
-                    }
-                    // Vista previa interactiva de organización de pantallas (posiciones: 0=Der, 1=Izq, 2=Arr, 3=Abajo)
-                    HorizontalBox {
-                        Text { text: root.t-lbl-position; vertical-alignment: center; min-width: 115px; }
-                        VerticalLayout {
-                            spacing: 4px;
-                            alignment: center;
-                            HorizontalBox {
-                                alignment: center;
-                                Rectangle {
-                                    width: 78px;
-                                    height: 22px;
-                                    border-radius: 4px;
-                                    background: root.position-index == 2 ? rgb(37, 99, 235) : #e2e8f0;
-                                    Text {
-                                        text: root.t-pos-top;
-                                        color: root.position-index == 2 ? #ffffff : #334155;
-                                        font-size: 10px;
-                                        font-weight: 600;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                    TouchArea {
+                        GroupBox {
+                            title: root.t-sec-usb;
+                            VerticalBox {
+                                spacing: 6px;
+                                Text {
+                                    text: root.usb-devices;
+                                    wrap: word-wrap;
+                                    font-size: 12px;
+                                }
+                                HorizontalBox {
+                                    padding: 0px;
+                                    Text { text: root.t-lbl-profile; vertical-alignment: center; min-width: 64px; }
+                                    ComboBox {
+                                        model: root.m-devices;
+                                        current-index <=> root.device-index;
                                         enabled: !root.server-running;
-                                        clicked => { root.position-index = 2; root.config-changed(); }
+                                        selected => { root.device-changed(root.device-index); }
+                                    }
+                                }
+                                HorizontalBox {
+                                    padding: 0px;
+                                    spacing: 6px;
+                                    Button {
+                                        text: root.t-btn-refresh;
+                                        clicked => { root.refresh-usb(); }
+                                    }
+                                    Button {
+                                        text: root.t-btn-connect;
+                                        clicked => { root.prepare-usb(); }
+                                    }
+                                    Button {
+                                        text: root.t-btn-usb-guide;
+                                        clicked => { root.usb-guide-visible = !root.usb-guide-visible; }
+                                    }
+                                }
+                                if root.usb-guide-visible : Rectangle {
+                                    border-radius: 6px;
+                                    background: #f8fafc;
+                                    border-width: 1px;
+                                    border-color: #cbd5e1;
+                                    VerticalLayout {
+                                        padding: 8px;
+                                        spacing: 3px;
+                                        Text {
+                                            text: root.t-usb-guide-title;
+                                            color: #0f172a;
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                        }
+                                        Text {
+                                            text: root.t-usb-guide-steps;
+                                            color: #334155;
+                                            font-size: 11px;
+                                            wrap: word-wrap;
+                                        }
                                     }
                                 }
                             }
-                            HorizontalBox {
+                        }
+
+                        GroupBox {
+                            title: root.t-sec-status;
+                            vertical-stretch: 1;
+                            VerticalBox {
                                 spacing: 4px;
-                                alignment: center;
-                                Rectangle {
-                                    width: 72px;
-                                    height: 36px;
-                                    border-radius: 4px;
-                                    background: root.position-index == 1 ? rgb(37, 99, 235) : #e2e8f0;
-                                    Text {
-                                        text: root.t-pos-left;
-                                        color: root.position-index == 1 ? #ffffff : #334155;
-                                        font-size: 10px;
-                                        font-weight: 600;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                    TouchArea {
-                                        enabled: !root.server-running;
-                                        clicked => { root.position-index = 1; root.config-changed(); }
-                                    }
+                                Text {
+                                    text: root.status-text;
+                                    wrap: word-wrap;
+                                    font-size: 12px;
                                 }
-                                Rectangle {
-                                    width: 94px;
-                                    height: 36px;
-                                    border-radius: 4px;
-                                    background: #1e293b;
-                                    Text {
-                                        text: root.t-pos-pc;
-                                        color: #f8fafc;
-                                        font-size: 10px;
-                                        font-weight: 700;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
+                                Text {
+                                    text: root.t-lbl-telemetry + " " + root.telemetry-text;
+                                    font-weight: 600;
+                                    font-size: 12px;
                                 }
-                                Rectangle {
-                                    width: 72px;
-                                    height: 36px;
-                                    border-radius: 4px;
-                                    background: root.position-index == 0 ? rgb(37, 99, 235) : #e2e8f0;
-                                    Text {
-                                        text: root.t-pos-right;
-                                        color: root.position-index == 0 ? #ffffff : #334155;
-                                        font-size: 10px;
-                                        font-weight: 600;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Columna derecha: Posición de pantallas + parámetros de transmisión
+                    GroupBox {
+                        horizontal-stretch: 1;
+                        title: root.t-sec-config;
+                        VerticalBox {
+                            spacing: 6px;
+                            // Vista previa interactiva compacta (posiciones: 0=Der, 1=Izq, 2=Arr, 3=Abajo)
+                            HorizontalBox {
+                                padding: 0px;
+                                Text { text: root.t-lbl-position; vertical-alignment: center; min-width: 96px; }
+                                VerticalLayout {
+                                    spacing: 3px;
+                                    alignment: center;
+                                    HorizontalBox {
+                                        padding: 0px;
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 72px;
+                                            height: 20px;
+                                            border-radius: 4px;
+                                            background: root.position-index == 2 ? rgb(37, 99, 235) : #e2e8f0;
+                                            Text {
+                                                text: root.t-pos-top;
+                                                color: root.position-index == 2 ? #ffffff : #334155;
+                                                font-size: 10px;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            TouchArea {
+                                                enabled: !root.server-running;
+                                                clicked => { root.position-index = 2; root.config-changed(); }
+                                            }
+                                        }
                                     }
-                                    TouchArea {
-                                        enabled: !root.server-running;
-                                        clicked => { root.position-index = 0; root.config-changed(); }
+                                    HorizontalBox {
+                                        padding: 0px;
+                                        spacing: 3px;
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 66px;
+                                            height: 30px;
+                                            border-radius: 4px;
+                                            background: root.position-index == 1 ? rgb(37, 99, 235) : #e2e8f0;
+                                            Text {
+                                                text: root.t-pos-left;
+                                                color: root.position-index == 1 ? #ffffff : #334155;
+                                                font-size: 10px;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            TouchArea {
+                                                enabled: !root.server-running;
+                                                clicked => { root.position-index = 1; root.config-changed(); }
+                                            }
+                                        }
+                                        Rectangle {
+                                            width: 84px;
+                                            height: 30px;
+                                            border-radius: 4px;
+                                            background: #1e293b;
+                                            Text {
+                                                text: root.t-pos-pc;
+                                                color: #f8fafc;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        Rectangle {
+                                            width: 66px;
+                                            height: 30px;
+                                            border-radius: 4px;
+                                            background: root.position-index == 0 ? rgb(37, 99, 235) : #e2e8f0;
+                                            Text {
+                                                text: root.t-pos-right;
+                                                color: root.position-index == 0 ? #ffffff : #334155;
+                                                font-size: 10px;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            TouchArea {
+                                                enabled: !root.server-running;
+                                                clicked => { root.position-index = 0; root.config-changed(); }
+                                            }
+                                        }
+                                    }
+                                    HorizontalBox {
+                                        padding: 0px;
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 72px;
+                                            height: 20px;
+                                            border-radius: 4px;
+                                            background: root.position-index == 3 ? rgb(37, 99, 235) : #e2e8f0;
+                                            Text {
+                                                text: root.t-pos-bottom;
+                                                color: root.position-index == 3 ? #ffffff : #334155;
+                                                font-size: 10px;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            TouchArea {
+                                                enabled: !root.server-running;
+                                                clicked => { root.position-index = 3; root.config-changed(); }
+                                            }
+                                        }
                                     }
                                 }
                             }
                             HorizontalBox {
-                                alignment: center;
-                                Rectangle {
-                                    width: 78px;
-                                    height: 22px;
-                                    border-radius: 4px;
-                                    background: root.position-index == 3 ? rgb(37, 99, 235) : #e2e8f0;
-                                    Text {
-                                        text: root.t-pos-bottom;
-                                        color: root.position-index == 3 ? #ffffff : #334155;
-                                        font-size: 10px;
-                                        font-weight: 600;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                    TouchArea {
-                                        enabled: !root.server-running;
-                                        clicked => { root.position-index = 3; root.config-changed(); }
-                                    }
+                                padding: 0px;
+                                Text { text: root.t-lbl-mode; vertical-alignment: center; min-width: 96px; }
+                                ComboBox {
+                                    model: root.m-modes;
+                                    current-index <=> root.mode-index;
+                                    enabled: !root.server-running;
+                                    selected => { root.config-changed(); }
+                                }
+                            }
+                            HorizontalBox {
+                                padding: 0px;
+                                Text { text: root.t-lbl-orientation; vertical-alignment: center; min-width: 96px; }
+                                ComboBox {
+                                    model: root.m-orientations;
+                                    current-index <=> root.orientation-index;
+                                    enabled: !root.server-running;
+                                    selected => { root.config-changed(); }
+                                }
+                            }
+                            HorizontalBox {
+                                padding: 0px;
+                                Text { text: root.t-lbl-input; vertical-alignment: center; min-width: 96px; }
+                                ComboBox {
+                                    model: root.m-inputs;
+                                    current-index <=> root.input-index;
+                                    enabled: !root.server-running;
+                                    selected => { root.config-changed(); }
+                                }
+                            }
+                            HorizontalBox {
+                                padding: 0px;
+                                Text { text: root.t-lbl-encoder; vertical-alignment: center; min-width: 96px; }
+                                ComboBox {
+                                    model: root.m-encoders;
+                                    current-index <=> root.encoder-index;
+                                    enabled: !root.server-running;
+                                    selected => { root.config-changed(); }
+                                }
+                            }
+                            HorizontalBox {
+                                padding: 0px;
+                                Text { text: root.t-lbl-codec; vertical-alignment: center; min-width: 96px; }
+                                ComboBox {
+                                    model: root.m-codecs;
+                                    current-index <=> root.codec-index;
+                                    enabled: !root.server-running;
+                                    selected => { root.config-changed(); }
+                                }
+                            }
+                            HorizontalBox {
+                                padding: 0px;
+                                Text { text: root.t-lbl-bitrate; vertical-alignment: center; min-width: 96px; }
+                                LineEdit {
+                                    text <=> root.bitrate-text;
+                                    placeholder-text: root.t-bitrate-placeholder;
+                                    enabled: !root.server-running;
+                                    edited => { root.config-changed(); }
                                 }
                             }
                         }
@@ -608,24 +692,12 @@ slint::slint! {
                 }
             }
 
-            GroupBox {
-                title: root.t-sec-status;
-                VerticalBox {
-                    spacing: 4px;
-                    Text {
-                        text: root.status-text;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: root.t-lbl-telemetry + " " + root.telemetry-text;
-                        font-weight: 600;
-                    }
-                }
-            }
-
+            // Barra inferior fija de acciones
             HorizontalBox {
+                padding: 0px;
                 spacing: 8px;
                 Button {
+                    horizontal-stretch: 1;
                     text: root.server-running ? root.t-btn-stop : root.t-btn-start;
                     primary: true;
                     clicked => { root.toggle-server(); }
@@ -657,6 +729,9 @@ fn apply_lang(win: &MainWindow, lang: Lang) {
     win.set_t_lbl_profile(s.lbl_profile.into());
     win.set_t_btn_refresh(s.btn_refresh.into());
     win.set_t_btn_connect(s.btn_connect.into());
+    win.set_t_btn_usb_guide(s.btn_usb_guide.into());
+    win.set_t_usb_guide_title(s.usb_guide_title.into());
+    win.set_t_usb_guide_steps(s.usb_guide_steps.into());
     win.set_t_sec_config(s.sec_config.into());
     win.set_t_lbl_mode(s.lbl_mode.into());
     win.set_t_lbl_orientation(s.lbl_orientation.into());
@@ -704,6 +779,7 @@ fn is_valid_adb_serial(serial: &str) -> bool {
 }
 
 fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
     let mut cmd = Command::new(program);
     #[cfg(target_os = "windows")]
     {
@@ -1147,7 +1223,7 @@ fn spawn_linux_tray(
             "video-display".into()
         }
         fn title(&self) -> String {
-            "jmultidisplay".into()
+            "JMultiDisplay".into()
         }
         fn activate(&mut self, _x: i32, _y: i32) {
             let show = !self.visible.load(Ordering::Relaxed);

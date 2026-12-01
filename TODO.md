@@ -57,18 +57,19 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 - [x] **Cursor visible y fluido en la pantalla virtual (Linux KDE / GNOME Wayland):** migrado el backend por defecto de `VirtualDisplay` a `xdg-desktop-portal` ScreenCast vía `zbus` (`types=4` VIRTUAL, `cursor_mode=2` Embedded, `persist_mode=2` con `restore_token` en `~/.config/jmultidisplay/portal_token`), con detección automática del nombre de salida KScreen para vincular `/dev/uinput` y respaldo automático a `krfb-virtualmonitor` si el portal no está disponible. Elimina también la exposición RFB/argv de `krfb-virtualmonitor` (SEC-02).
 - [x] **Perfiles de configuración persistentes por dispositivo (`profiles.json`):** el panel Slint recuerda automáticamente modo, orientación, entrada, codificador y bitrate por serial de dispositivo (`%APPDATA%\jmultidisplay\profiles.json` en Windows, `~/.config/jmultidisplay/profiles.json` en Linux), auto-selecciona el dispositivo conectado y permite cambiar entre perfiles guardados.
 - [x] **Rediseño visual avanzado (post-F3):** onboarding guiado y vista previa/selector interactivo de posición de pantallas (4 lados) + selector de códec en Slint ([gui.rs](host/app/src/gui.rs)), más pantalla de configuración con Jetpack Compose / Material 3 (`SettingsActivity`, `AppPrefs`) en Android.
-- [x] **Rotación en caliente sin recrear monitor y soporte multi-dispositivo:** `VirtualDisplay::reconfigure` reconfigura resolución y posición (Derecha/Izquierda/Arriba/Abajo) sin recrear el monitor virtual (Windows `ChangeDisplaySettingsExW` probado vía unit tests; Linux `reconfigure` en `platform_linux.rs` pendiente de compilar/probar en Linux), y `ServerPool` + `acquire_virtual_display` soportan múltiples clientes concurrentes.
-- [x] **Soporte HEVC (H.265) y selección automática de códec:** protocolo v2 retrocompatible (`HELLO` 28 bytes con `codec_flags`, `CONFIG` 16 bytes con `codec`), negociación automática en host (`nvh265enc`/`qsvh265enc`/`mfh265enc`/`vah265enc`/`amfh265enc`) y cliente Android (`video/hevc` / `video/avc`); verificado en vivo (`nvh265enc` -> `OMX.MTK.VIDEO.DECODER.HEVC` a ~60 fps en Fire HD 10 con `--source test`).
-- [ ] Soporte Linux X11 (`evdi` / `xrandr`), portal `xdg-desktop-portal` para GNOME Wayland y otros compositores Wayland (wlroots / Sway / Hyprland).
-- [ ] Evaluar transporte USB sin depuración (AOA — Android Open Accessory).
+- [x] **Rotación en caliente sin recrear monitor y soporte multi-dispositivo:** `VirtualDisplay::reconfigure` reconfigura resolución y posición (Derecha/Izquierda/Arriba/Abajo) sin recrear el monitor virtual (Windows `ChangeDisplaySettingsExW` y Linux `platform_linux.rs` compilando con 0 warnings y 15/15 tests unitarios), y `ServerPool` + `acquire_virtual_display` soportan múltiples clientes concurrentes.
+- [x] **Soporte HEVC (H.265) y selección automática de códec:** protocolo v2 retrocompatible (`HELLO` 28 bytes con `codec_flags`, `CONFIG` 16 bytes con `codec`), negociación automática en host (`nvh265enc`/`qsvh265enc`/`mfh265enc`/`vah265enc`/`amfh265enc`) y cliente Android (`video/hevc` / `video/avc`); verificado en vivo (`nvh265enc` -> `OMX.MTK.VIDEO.DECODER.HEVC` a ~60 fps en Fire HD 10 con `--source test` y en escritorio KDE Wayland con `--source native`).
+- [x] **Soporte multi-compositor Linux (X11 `evdi`/`xrandr`, GNOME Wayland y wlroots/Sway/Hyprland):** implementado en `host/app/src/platform_linux.rs` (`detect_session_from_env`, backend `X11` con `xrandr`/`cvt`/`ximagesrc`/`xinput`, metadatos de `Start` en GNOME Wayland, y fallback headless `hyprctl`/`swaymsg` + `wlr-randr`) cubierto por tests unitarios; verificado en vivo en KDE Wayland (pendiente prueba en vivo bajo sesiones X11, GNOME, Sway y Hyprland).
+- [x] **Evaluar transporte USB sin depuración (AOA — Android Open Accessory):** análisis documentado en `docs/aoa-evaluation.md`; recomendación de descartar/diferir AOA por fricción de drivers WinUSB/Zadig y quirks OEM, priorizando F6 (WiFi local) para uso sin depuración USB.
+- [x] **Guía interactiva para activar Depuración USB (Host Slint y app Android):** tarjeta desplegable bilingüe en el panel USB de Slint (`gui.rs`) y tarjeta paso a paso en `SettingsActivity` con acceso directo a Opciones de desarrollador / Acerca del dispositivo (el modo sin depuración queda cubierto por F6 WiFi).
 
 ## Pruebas pendientes en otras GPUs y codificadores
 
-- [ ] Intel / AMD en Linux con VA-API (`vah264enc` / `vaapih264enc`, verificar parámetros de baja latencia y `glcolorconvert ! gldownload ! NV12`).
-- [ ] Intel QuickSync en Linux y Windows (`qsvh264enc` — verificado en Windows 11 con `--source test` a `58.5–60.4 fps` en `docs/benchmarks/windows-encoders.md`; falta Linux y captura real de escritorio).
+- [ ] Intel / AMD en Linux con VA-API (`vah264enc` / `vaapih264enc`, verificar parámetros de baja latencia y `glcolorconvert ! gldownload ! NV12`). *(En Fedora 44 base, `vainfo` y `libgstva.so` solo incluyen VP8/VP9/MPEG2/JPEG; requiere paquetes RPM Fusion para H.264/HEVC.)*
+- [ ] Intel QuickSync en Linux y Windows (`qsvh264enc` — verificado en Windows 11 con `--source test` a `58.5–60.4 fps` en `docs/benchmarks/windows-encoders.md`; falta Linux —no incluido en `gstreamer1-plugins-bad-free` de Fedora— y captura real de escritorio).
 - [ ] AMD AMF en Windows (`amfh264enc`).
 - [x] Windows Media Foundation (`mfh264enc`): verificado en Windows 11 con Fire HD 10 (`56.0–60.3 fps`, `PING RTT 4.12–9.16 ms` vía Intel QSV MFT; detalles en `docs/benchmarks/windows-encoders.md`).
-- [ ] Ajuste de rendimiento y consumo de CPU del respaldo por software (`openh264enc`) con captura real de escritorio (en `1736x1088` con `videotestsrc` en Windows cayó a `38.7–52.0 fps` saturando ~90% de 1 núcleo; ver `docs/benchmarks/windows-encoders.md`).
+- [ ] Ajuste de rendimiento y consumo de CPU del respaldo por software (`openh264enc`) con captura real de escritorio *(ajuste `multi-thread` + `slice-mode=auto` aplicado en `main.rs`; en Fedora 44 con `--source test` subió a `59.5–60.1 fps` en `quality` `1736x1088` con `5.9%` de CPU total y `60.0 fps` en `performance` con `2.7%` total — ver `docs/benchmarks/linux-encoders.md`; falta medir con captura real de escritorio).*
 
 ## F6. Red local (WiFi)
 
@@ -78,20 +79,19 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 
 ## F7. Empaquetado y distribución
 
+- [x] **Mejorar layout de la GUI de escritorio (Slint) y cliente Android (`JMultiDisplay`):** ventana Slint compactada a 2 columnas (`780x480` dentro de `ScrollView`), tarjeta de espera redondeada en `MainActivity`, `SettingsActivity` responsiva (2 columnas en tablet horizontal) y marca actualizada a `JMultiDisplay`.
 - [ ] Linux: paquete RPM / Flatpak + incluir regla `udev` (`99-jmultidisplay-uinput.rules` con `TAG+="uaccess"`) para garantizar acceso a `/dev/uinput` sin `sudo` en cualquier distribución.
 - [ ] Windows: instalador MSI único sin pasos manuales para el usuario final, empaquetando el driver virtual MttVDD firmado (`devcon`/`pnputil`), las claves de registro (`HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver` → `VDDPATH` / `SettingsPath`), el runtime mínimo de GStreamer MSVC y `adb.exe` (Android Platform Tools).
 - [ ] Android: APK firmado para distribución.
 
-## Handoff para sesión en Linux
+## Estado actual tras validación en Linux (`develop`)
 
-- **Estado inicial en `develop` (post-`bc0dd94`):** incluye perfiles por dispositivo (`profiles.json`), protocolo v2 HEVC (`HELLO` 28 bytes / `CONFIG` 16 bytes), rotación en caliente + posición en 4 lados + `ServerPool` multi-dispositivo, banner de onboarding + selector visual de posición/códec en Slint y `SettingsActivity` Jetpack Compose en Android.
-- **Dispositivo de prueba listo:** Fire HD 10 (`G0011J061032072C`) ya tiene instalado el último `app-debug.apk` (con soporte `video/hevc` y `SettingsActivity`), verificado en Windows con `--cli --source test --codec auto` (`nvh265enc` -> `OMX.MTK.VIDEO.DECODER.HEVC` a ~60 fps).
-- **Código modificado desde Windows SIN compilar ni probar aún en Linux:**
-  - `host/app/src/platform_linux.rs`: `VirtualDisplay::spawn(w, h, pos, exclude_devices)`, `reconfigure` (realineado in-place en Portal / fallback `Err` para Krfb), `position()` y `compute_target_layout` en 4 lados (`Right`/`Left`/`Top`/`Bottom`).
-  - `host/app/src/main.rs`: encoders HEVC Linux (`nvh265enc`, `vah265enc`, `vaapih265enc`, `qsvh265enc`), `ServerPool` multi-dispositivo y flujo de rotación en caliente.
-  - `host/app/src/gui.rs`: backend `slint` Qt en Linux, onboarding guiado, vista previa de 4 posiciones, selector de códec y perfiles en `~/.config/jmultidisplay/profiles.json`.
-- **Primeros pasos al abrir en Linux:**
-  1. `git checkout develop && git pull`
-  2. `cd host && cargo test && cargo build --release` (verificar que `platform_linux.rs` compila y pasa tests sin errores ni warnings).
-  3. Probar flujo real en escritorio Linux (Portal ScreenCast / PipeWire, `/dev/uinput`, `--position`, rotación en caliente, `--codec auto` HEVC/H.264, `profiles.json` y ventana Slint + `SettingsActivity` en Android).
-  4. Continuar con el punto pendiente de F5 (**Linux X11 `evdi`/`xrandr`, GNOME Wayland y wlroots/Sway/Hyprland**) y las pruebas de codificadores **VA-API / QuickSync en Linux**.
+- **Compilación y tests en Linux:** `cargo test` (`15/15`: `8` en `jmultidisplay-host` + `7` en `protocol`) y `cargo build --release` en verde con `0` warnings (corregido `unused_mut` en `host/app/src/gui.rs`).
+- **Validación en vivo en Fedora 44 (KDE Wayland + Fire HD 10 `G0011J061032072C`):**
+  - `--source native --codec auto --position right`: Portal `VIRTUAL` (`Virtual-jmultidisplay`, cursor embebido), `/dev/uinput` (`event31 -> Virtual-jmultidisplay`), `nvh265enc` (`Hevc`) y captura de pantalla verificada.
+  - Benchmark de codificadores en `docs/benchmarks/linux-encoders.md`: `nvh265enc` y `nvh264enc` estables a `60.0 fps`; `openh264enc` con `multi-thread` + `slice-mode=auto` alcanza `59.5–60.1 fps` en `quality` (`5.9%` CPU total) y `60.0 fps` en `performance` (`2.7%` CPU total).
+  - Evaluación AOA en `docs/aoa-evaluation.md` y soporte multi-compositor/X11 en `host/app/src/platform_linux.rs` (cubierto por unit tests).
+- **Siguientes pasos abiertos:**
+  1. Probar en vivo X11 (`xrandr`/`evdi`), GNOME Wayland y Hyprland/Sway, más rotación en caliente y ventana Slint en Linux.
+  2. Probar VA-API / QuickSync en Linux (cuando estén disponibles los plugins RPM Fusion o GPU AMD) y `openh264enc` con `--source native`.
+  3. Continuar con **F6 (Red local WiFi)** y **F7 (Empaquetado y distribución)**.
