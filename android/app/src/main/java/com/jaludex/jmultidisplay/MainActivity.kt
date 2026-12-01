@@ -28,10 +28,19 @@ import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 import kotlin.math.roundToInt
 
 class MainActivity : Activity(), SurfaceHolder.Callback {
@@ -82,22 +91,51 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         targetOverlay = TextView(this).apply {
-            text = "${settings.host}:${settings.port}"
+            text = formatTargetLabel(settings)
             setTextColor(0xFF94A3B8.toInt())
             textSize = 12f
         }
-        val settingsBtn = Button(this).apply {
-            text = getString(R.string.btn_settings)
-            setTextColor(Color.WHITE)
-            isAllCaps = false
-            background = GradientDrawable().apply {
-                setColor(0xFF2563EB.toInt())
-                cornerRadius = dp(10).toFloat()
+        val openScreen: (String) -> Unit = { screen ->
+            startActivity(
+                Intent(this@MainActivity, SettingsActivity::class.java)
+                    .putExtra(SettingsActivity.EXTRA_SCREEN, screen),
+            )
+        }
+        val makeActionBtn: (Int, Int, String) -> Button = { labelRes, bgColor, screen ->
+            Button(this).apply {
+                text = getString(labelRes)
+                setTextColor(Color.WHITE)
+                textSize = 12f
+                isAllCaps = false
+                background = GradientDrawable().apply {
+                    setColor(bgColor)
+                    cornerRadius = dp(10).toFloat()
+                }
+                setPadding(dp(14), dp(9), dp(14), dp(9))
+                setOnClickListener { openScreen(screen) }
             }
-            setPadding(dp(20), dp(10), dp(20), dp(10))
-            setOnClickListener {
-                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
-            }
+        }
+        val usbBtn = makeActionBtn(R.string.btn_usb_connect, 0xFF0F766E.toInt(), SettingsActivity.SCREEN_USB)
+        val wifiBtn = makeActionBtn(R.string.btn_wifi_connect, 0xFF2563EB.toInt(), SettingsActivity.SCREEN_WIRELESS)
+        val settingsBtn = makeActionBtn(R.string.btn_settings, 0xFF334155.toInt(), SettingsActivity.SCREEN_GENERAL)
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(usbBtn)
+            addView(
+                wifiBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { leftMargin = dp(8) },
+            )
+            addView(
+                settingsBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { leftMargin = dp(8) },
+            )
         }
         overlayBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -107,7 +145,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 cornerRadius = dp(16).toFloat()
                 setStroke(dp(1), 0xFF334155.toInt())
             }
-            setPadding(dp(28), dp(22), dp(28), dp(22))
+            setPadding(dp(24), dp(20), dp(24), dp(20))
             addView(titleView)
             addView(
                 statusOverlay,
@@ -124,7 +162,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 ).apply { topMargin = dp(4) },
             )
             addView(
-                settingsBtn,
+                actionsRow,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -152,14 +190,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         enterFullscreen()
     }
 
+    private fun formatTargetLabel(s: AppSettings): String =
+        if (s.useTls) "TLS ${s.host}:${s.port}" else "${s.host}:${s.port}"
+
     override fun onResume() {
         super.onResume()
         val updated = AppPrefs.load(this)
         val connChanged = updated.host != settings.host ||
             updated.port != settings.port ||
-            updated.allowHevc != settings.allowHevc
+            updated.allowHevc != settings.allowHevc ||
+            updated.useTls != settings.useTls ||
+            updated.pin != settings.pin ||
+            updated.certFingerprint != settings.certFingerprint
         settings = updated
-        targetOverlay.text = "${updated.host}:${updated.port}"
+        targetOverlay.text = formatTargetLabel(updated)
         applyKeepScreenOn(updated.keepScreenOn)
         val surf = activeSurface
         if (connChanged && surf != null && surfaceWidth > 0 && surfaceHeight > 0) {
@@ -317,6 +361,40 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun connectSocket(cfgPrefs: AppSettings): Socket {
+        val plain = Socket().apply {
+            tcpNoDelay = true
+            connect(InetSocketAddress(cfgPrefs.host, cfgPrefs.port), 3000)
+        }
+        if (!cfgPrefs.useTls) {
+            return plain
+        }
+        val expectedFp = AppPrefs.normalizeFingerprint(cfgPrefs.certFingerprint)
+        if (!AppPrefs.isValidFingerprint(expectedFp)) {
+            plain.close()
+            throw IllegalStateException("Invalid pinned TLS fingerprint")
+        }
+        val trustMgr = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                val leaf = chain?.firstOrNull()
+                    ?: throw CertificateException("Empty TLS certificate chain")
+                val digest = MessageDigest.getInstance("SHA-256").digest(leaf.encoded)
+                val actualFp = digest.joinToString("") { "%02x".format(it) }
+                if (!MessageDigest.isEqual(actualFp.toByteArray(), expectedFp.toByteArray())) {
+                    throw CertificateException("TLS fingerprint mismatch: $actualFp != $expectedFp")
+                }
+            }
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        val sslCtx = SSLContext.getInstance("TLS")
+        sslCtx.init(null, arrayOf<TrustManager>(trustMgr), SecureRandom())
+        val sslSock = sslCtx.socketFactory.createSocket(plain, cfgPrefs.host, cfgPrefs.port, true) as SSLSocket
+        sslSock.tcpNoDelay = true
+        sslSock.startHandshake()
+        return sslSock
+    }
+
     private fun connectionLoop(surface: Surface, reqWidth: Int, reqHeight: Int) {
         while (running) {
             val cfgPrefs = settings
@@ -325,15 +403,38 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             var drainThread: Thread? = null
             var txThread: Thread? = null
             val sessionAlive = AtomicBoolean(true)
+            val txLock = Any()
+            val videoFrames = AtomicInteger(0)
+            var authFailed = false
             try {
-                val s = Socket().apply {
-                    tcpNoDelay = true
-                    connect(InetSocketAddress(cfgPrefs.host, cfgPrefs.port), 2000)
-                }
+                val s = connectSocket(cfgPrefs)
                 socket = s
                 activeSocket = s
                 txQueue.clear()
-                Log.i(TAG, "Connected to ${cfgPrefs.host}:${cfgPrefs.port} (surface=${reqWidth}x${reqHeight})")
+                Log.i(
+                    TAG,
+                    "Connected to ${cfgPrefs.host}:${cfgPrefs.port} (tls=${cfgPrefs.useTls}, surface=${reqWidth}x${reqHeight})",
+                )
+
+                val out = s.getOutputStream()
+                val input = DataInputStream(BufferedInputStream(s.getInputStream(), 32 * 1024))
+                setOverlayStatus(R.string.status_connecting)
+
+                if (cfgPrefs.useTls) {
+                    synchronized(txLock) {
+                        Protocol.writeAuth(out, cfgPrefs.pin)
+                    }
+                    val authReply = Protocol.readFrame(input)
+                    if (authReply.type != FrameType.AUTH_RESULT ||
+                        authReply.payload.isEmpty() ||
+                        authReply.payload[0].toInt() != 1
+                    ) {
+                        authFailed = true
+                        setOverlayStatus(R.string.status_auth_failed)
+                        throw IllegalStateException("PIN authentication rejected by host")
+                    }
+                    Log.i(TAG, "TLS + PIN authentication accepted")
+                }
 
                 val (dpi, refreshMhz) = queryDpiAndRefreshMhz()
                 val reqLong = maxOf(reqWidth, reqHeight)
@@ -350,20 +451,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     Log.i(TAG, "HW HEVC caps (${hevcCaps.codecName}): ${hevcCaps.maxWidth}x${hevcCaps.maxHeight}")
                 }
 
-                val out = s.getOutputStream()
-                setOverlayStatus(R.string.status_connecting)
-                Protocol.writeHello(
-                    out = out,
-                    width = reqWidth,
-                    height = reqHeight,
-                    dpi = dpi,
-                    refreshMhz = refreshMhz,
-                    maxCodecW = maxCodecW,
-                    maxCodecH = maxCodecH,
-                    codecFlags = codecFlags,
-                )
+                synchronized(txLock) {
+                    Protocol.writeHello(
+                        out = out,
+                        width = reqWidth,
+                        height = reqHeight,
+                        dpi = dpi,
+                        refreshMhz = refreshMhz,
+                        maxCodecW = maxCodecW,
+                        maxCodecH = maxCodecH,
+                        codecFlags = codecFlags,
+                    )
+                }
 
-                val input = DataInputStream(BufferedInputStream(s.getInputStream(), 256 * 1024))
                 var config: ConfigPayload? = null
                 while (running && config == null) {
                     val frame = Protocol.readFrame(input)
@@ -414,13 +514,17 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                         try {
                             val nowNs = System.nanoTime()
                             if (nowNs - lastPingNs >= PING_INTERVAL_NS) {
-                                Protocol.writePing(out, nowNs / 1000L)
+                                synchronized(txLock) {
+                                    Protocol.writePing(out, nowNs / 1000L)
+                                }
                                 lastPingNs = nowNs
                             }
                             val pkt = txQueue.poll(100, TimeUnit.MILLISECONDS)
                             if (pkt != null) {
-                                out.write(pkt)
-                                out.flush()
+                                synchronized(txLock) {
+                                    out.write(pkt)
+                                    out.flush()
+                                }
                             }
                         } catch (_: Exception) {
                             break
@@ -428,17 +532,34 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     }
                 }, "jmd-tx").apply { start() }
 
+                var lastStatsNs = System.nanoTime()
                 while (running) {
                     val frame = Protocol.readFrame(input)
                     when (frame.type) {
                         FrameType.PONG -> {
-                            val rttMs = (System.nanoTime() / 1000L - frame.ptsUs) / 1000.0
+                            val nowNs = System.nanoTime()
+                            val rttUs = (nowNs / 1000L - frame.ptsUs).coerceAtLeast(0L)
+                            val rttMs = rttUs / 1000.0
                             Log.i(TAG, String.format(Locale.US, "PING RTT: %.2f ms", rttMs))
+                            if (cfgPrefs.useTls) {
+                                val elapsedSec = ((nowNs - lastStatsNs) / 1e9).coerceAtLeast(0.1)
+                                val count = videoFrames.getAndSet(0)
+                                lastStatsNs = nowNs
+                                val rxFpsX10 = ((count / elapsedSec) * 10.0).roundToInt()
+                                synchronized(txLock) {
+                                    Protocol.writeFeedback(out, rttUs, 0, rxFpsX10)
+                                }
+                            }
                         }
                         FrameType.VIDEO -> {
                             if (frame.payload.isEmpty()) continue
-                            val inIdx = decoder.dequeueInputBuffer(10_000)
-                            if (inIdx < 0) continue
+                            videoFrames.incrementAndGet()
+                            // No descartar AUs codificados: rompería la cadena de P-frames hasta el siguiente IDR.
+                            var inIdx = -1
+                            while (running && inIdx < 0) {
+                                inIdx = decoder.dequeueInputBuffer(10_000)
+                            }
+                            if (inIdx < 0) break
                             val inBuf = decoder.getInputBuffer(inIdx) ?: continue
                             inBuf.clear()
                             if (frame.payload.size > inBuf.capacity()) {
@@ -457,7 +578,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 }
             } finally {
                 sessionAlive.set(false)
-                setOverlayStatus(R.string.status_waiting)
+                if (!authFailed) {
+                    setOverlayStatus(R.string.status_waiting)
+                }
                 txThread?.interrupt()
                 drainThread?.interrupt()
                 runCatching { codec?.stop() }
@@ -470,7 +593,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
             if (running) {
                 try {
-                    Thread.sleep(500)
+                    Thread.sleep(if (authFailed) 2000L else 500L)
                 } catch (_: InterruptedException) {
                     break
                 }

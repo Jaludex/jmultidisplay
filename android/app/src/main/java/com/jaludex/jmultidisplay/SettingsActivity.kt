@@ -27,6 +27,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,25 +41,51 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
 class SettingsActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_SCREEN = "screen"
+        const val SCREEN_GENERAL = "general"
+        const val SCREEN_USB = "usb"
+        const val SCREEN_WIRELESS = "wireless"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val initial = AppPrefs.load(this)
-        val avcCaps = AppPrefs.queryHwDecoderCaps(AppPrefs.MIME_AVC, 2560)
-        val hevcCaps = AppPrefs.queryHwDecoderCaps(AppPrefs.MIME_HEVC, 2560)
+        val screen = intent.getStringExtra(EXTRA_SCREEN) ?: SCREEN_GENERAL
+        val saveAndClose: (AppSettings) -> Unit = { updated ->
+            AppPrefs.save(this, updated)
+            finish()
+        }
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    SettingsScreen(
-                        initial = initial,
-                        avcCaps = avcCaps,
-                        hevcCaps = hevcCaps,
-                        onSave = { updated ->
-                            AppPrefs.save(this, updated)
-                            finish()
-                        },
-                        onCancel = { finish() },
-                    )
+                    when (screen) {
+                        SCREEN_USB -> UsbConnectionScreen(
+                            onUseUsb = {
+                                saveAndClose(
+                                    initial.copy(
+                                        host = AppPrefs.DEFAULT_HOST,
+                                        port = AppPrefs.DEFAULT_PORT,
+                                        useTls = false,
+                                    ),
+                                )
+                            },
+                            onBack = { finish() },
+                        )
+                        SCREEN_WIRELESS -> WirelessConnectionScreen(
+                            initial = initial,
+                            onSave = saveAndClose,
+                            onCancel = { finish() },
+                        )
+                        else -> GeneralSettingsScreen(
+                            initial = initial,
+                            avcCaps = AppPrefs.queryHwDecoderCaps(AppPrefs.MIME_AVC, 2560),
+                            hevcCaps = AppPrefs.queryHwDecoderCaps(AppPrefs.MIME_HEVC, 2560),
+                            onSave = saveAndClose,
+                            onCancel = { finish() },
+                        )
+                    }
                 }
             }
         }
@@ -66,105 +93,50 @@ class SettingsActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ConnectionColumn(
-    host: String,
-    portText: String,
-    allowHevc: Boolean,
-    keepScreenOn: Boolean,
-    onHostChange: (String) -> Unit,
-    onPortChange: (String) -> Unit,
-    onAllowHevcChange: (Boolean) -> Unit,
-    onKeepScreenOnChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-            value = host,
-            onValueChange = onHostChange,
-            label = { Text(stringResource(R.string.settings_host)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
         )
-
-        OutlinedTextField(
-            value = portText,
-            onValueChange = onPortChange,
-            label = { Text(stringResource(R.string.settings_port)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = stringResource(R.string.settings_hevc),
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-            )
-            Switch(checked = allowHevc, onCheckedChange = onAllowHevcChange)
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = stringResource(R.string.settings_keep_on),
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-            )
-            Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
-        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
 @Composable
-private fun InfoAndGuideColumn(
-    avcCaps: DecoderCaps?,
-    hevcCaps: DecoderCaps?,
-    noneText: String,
-    modifier: Modifier = Modifier,
-) {
+private fun UsbConnectionScreen(onUseUsb: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.usb_screen_title),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_decoders),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "H.264 (AVC): " + (avcCaps?.let { "${it.codecName} (${it.maxWidth}x${it.maxHeight})" } ?: noneText),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    text = "H.265 (HEVC): " + (hevcCaps?.let { "${it.codecName} (${it.maxWidth}x${it.maxHeight})" } ?: noneText),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = stringResource(R.string.settings_usb_guide_title),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = stringResource(R.string.settings_usb_guide_steps),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
+                Spacer(modifier = Modifier.height(4.dp))
                 OutlinedButton(
                     onClick = {
                         val candidates = listOf(
@@ -186,24 +158,195 @@ private fun InfoAndGuideColumn(
                 }
             }
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.btn_back))
+            }
+            Button(onClick = onUseUsb, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.usb_use_mode))
+            }
+        }
     }
 }
 
 @Composable
-private fun SettingsScreen(
+private fun WirelessFieldsColumn(
+    selectedLabel: String?,
+    host: String,
+    portText: String,
+    useTls: Boolean,
+    pin: String,
+    certFingerprint: String,
+    pairingUri: String,
+    showAdvanced: Boolean,
+    onToggleAdvanced: () -> Unit,
+    onHostChange: (String) -> Unit,
+    onPortChange: (String) -> Unit,
+    onUseTlsChange: (Boolean) -> Unit,
+    onPinChange: (String) -> Unit,
+    onCertFingerprintChange: (String) -> Unit,
+    onPairingUriChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = if (selectedLabel != null) {
+                stringResource(R.string.wifi_selected_pc, selectedLabel)
+            } else {
+                stringResource(R.string.wifi_select_pc_hint)
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selectedLabel != null) FontWeight.SemiBold else FontWeight.Normal,
+        )
+
+        OutlinedTextField(
+            value = pin,
+            onValueChange = onPinChange,
+            label = { Text(stringResource(R.string.settings_pin)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedButton(onClick = onToggleAdvanced, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                stringResource(
+                    if (showAdvanced) R.string.wifi_advanced_hide else R.string.wifi_advanced_show,
+                ),
+            )
+        }
+
+        if (showAdvanced) {
+            OutlinedTextField(
+                value = pairingUri,
+                onValueChange = onPairingUriChange,
+                label = { Text(stringResource(R.string.settings_uri)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = host,
+                onValueChange = onHostChange,
+                label = { Text(stringResource(R.string.settings_host)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = portText,
+                onValueChange = onPortChange,
+                label = { Text(stringResource(R.string.settings_port)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ToggleRow(stringResource(R.string.settings_tls), useTls, onUseTlsChange)
+            OutlinedTextField(
+                value = certFingerprint,
+                onValueChange = onCertFingerprintChange,
+                label = { Text(stringResource(R.string.settings_fp)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WirelessDiscoveryCard(
+    discoveredHosts: List<DiscoveredHost>,
+    onSelectHost: (DiscoveredHost) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(modifier = modifier) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_wifi_hosts),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (discoveredHosts.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_wifi_scanning),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                for (item in discoveredHosts) {
+                    OutlinedButton(
+                        onClick = { onSelectHost(item) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("${item.serviceName} (${item.host}:${item.port})")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WirelessConnectionScreen(
     initial: AppSettings,
-    avcCaps: DecoderCaps?,
-    hevcCaps: DecoderCaps?,
     onSave: (AppSettings) -> Unit,
     onCancel: () -> Unit,
 ) {
     var host by remember { mutableStateOf(initial.host) }
     var portText by remember { mutableStateOf(initial.port.toString()) }
-    var allowHevc by remember { mutableStateOf(initial.allowHevc) }
-    var keepScreenOn by remember { mutableStateOf(initial.keepScreenOn) }
+    var useTls by remember { mutableStateOf(initial.useTls) }
+    var pin by remember { mutableStateOf(initial.pin) }
+    var certFingerprint by remember { mutableStateOf(initial.certFingerprint) }
+    var pairingUri by remember { mutableStateOf("") }
+    var selectedLabel by remember {
+        mutableStateOf(
+            if (initial.useTls && initial.host != AppPrefs.DEFAULT_HOST) {
+                "${initial.host}:${initial.port}"
+            } else {
+                null
+            },
+        )
+    }
+    var showAdvanced by remember { mutableStateOf(false) }
+    var discoveredHosts by remember { mutableStateOf<List<DiscoveredHost>>(emptyList()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     val invalidMsg = stringResource(R.string.settings_invalid)
-    val noneText = stringResource(R.string.settings_none)
+    val tlsInvalidMsg = stringResource(R.string.settings_tls_invalid)
+    val selectPcHintMsg = stringResource(R.string.wifi_select_pc_hint)
+    val context = LocalContext.current
+
+    DisposableEffect(context) {
+        val discovery = WifiDiscovery(context) { updated -> discoveredHosts = updated }
+        discovery.start()
+        onDispose { discovery.stop() }
+    }
+
+    val onSelectDiscovered: (DiscoveredHost) -> Unit = { item ->
+        host = item.host
+        portText = item.port.toString()
+        if (item.fingerprint.isNotEmpty()) {
+            certFingerprint = item.fingerprint
+        }
+        useTls = true
+        selectedLabel = "${item.serviceName} (${item.host}:${item.port})"
+        errorMsg = null
+    }
+
+    val onPairingChange: (String) -> Unit = { raw ->
+        pairingUri = raw
+        AppPrefs.parsePairingUri(raw)?.let { parsed ->
+            host = parsed.host
+            portText = parsed.port.toString()
+            pin = parsed.pin
+            certFingerprint = parsed.fingerprint
+            useTls = true
+            selectedLabel = "${parsed.host}:${parsed.port}"
+            errorMsg = null
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
@@ -215,7 +358,7 @@ private fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = stringResource(R.string.settings_title),
+                text = stringResource(R.string.wifi_screen_title),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
@@ -226,40 +369,52 @@ private fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    ConnectionColumn(
+                    WirelessFieldsColumn(
+                        selectedLabel = selectedLabel,
                         host = host,
                         portText = portText,
-                        allowHevc = allowHevc,
-                        keepScreenOn = keepScreenOn,
-                        onHostChange = { host = it; errorMsg = null },
+                        useTls = useTls,
+                        pin = pin,
+                        certFingerprint = certFingerprint,
+                        pairingUri = pairingUri,
+                        showAdvanced = showAdvanced,
+                        onToggleAdvanced = { showAdvanced = !showAdvanced },
+                        onHostChange = { host = it; selectedLabel = null; errorMsg = null },
                         onPortChange = { portText = it.filter(Char::isDigit); errorMsg = null },
-                        onAllowHevcChange = { allowHevc = it },
-                        onKeepScreenOnChange = { keepScreenOn = it },
+                        onUseTlsChange = { useTls = it; errorMsg = null },
+                        onPinChange = { pin = it.filter(Char::isDigit); errorMsg = null },
+                        onCertFingerprintChange = { certFingerprint = it; errorMsg = null },
+                        onPairingUriChange = onPairingChange,
                         modifier = Modifier.weight(1f),
                     )
-                    InfoAndGuideColumn(
-                        avcCaps = avcCaps,
-                        hevcCaps = hevcCaps,
-                        noneText = noneText,
+                    WirelessDiscoveryCard(
+                        discoveredHosts = discoveredHosts,
+                        onSelectHost = onSelectDiscovered,
                         modifier = Modifier.weight(1f),
                     )
                 }
             } else {
-                ConnectionColumn(
-                    host = host,
-                    portText = portText,
-                    allowHevc = allowHevc,
-                    keepScreenOn = keepScreenOn,
-                    onHostChange = { host = it; errorMsg = null },
-                    onPortChange = { portText = it.filter(Char::isDigit); errorMsg = null },
-                    onAllowHevcChange = { allowHevc = it },
-                    onKeepScreenOnChange = { keepScreenOn = it },
+                WirelessDiscoveryCard(
+                    discoveredHosts = discoveredHosts,
+                    onSelectHost = onSelectDiscovered,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                InfoAndGuideColumn(
-                    avcCaps = avcCaps,
-                    hevcCaps = hevcCaps,
-                    noneText = noneText,
+                WirelessFieldsColumn(
+                    selectedLabel = selectedLabel,
+                    host = host,
+                    portText = portText,
+                    useTls = useTls,
+                    pin = pin,
+                    certFingerprint = certFingerprint,
+                    pairingUri = pairingUri,
+                    showAdvanced = showAdvanced,
+                    onToggleAdvanced = { showAdvanced = !showAdvanced },
+                    onHostChange = { host = it; selectedLabel = null; errorMsg = null },
+                    onPortChange = { portText = it.filter(Char::isDigit); errorMsg = null },
+                    onUseTlsChange = { useTls = it; errorMsg = null },
+                    onPinChange = { pin = it.filter(Char::isDigit); errorMsg = null },
+                    onCertFingerprintChange = { certFingerprint = it; errorMsg = null },
+                    onPairingUriChange = onPairingChange,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -281,15 +436,22 @@ private fun SettingsScreen(
                     onClick = {
                         val trimmedHost = host.trim()
                         val parsedPort = portText.toIntOrNull()
-                        if (trimmedHost.isEmpty() || parsedPort == null || parsedPort !in 1..65535) {
+                        val normFp = AppPrefs.normalizeFingerprint(certFingerprint)
+                        val trimmedPin = pin.trim()
+                        if (!useTls && trimmedHost == AppPrefs.DEFAULT_HOST) {
+                            errorMsg = selectPcHintMsg
+                        } else if (trimmedHost.isEmpty() || parsedPort == null || parsedPort !in 1..65535) {
                             errorMsg = invalidMsg
+                        } else if (useTls && (trimmedPin.isEmpty() || !AppPrefs.isValidFingerprint(normFp))) {
+                            errorMsg = tlsInvalidMsg
                         } else {
                             onSave(
-                                AppSettings(
+                                initial.copy(
                                     host = trimmedHost,
                                     port = parsedPort,
-                                    allowHevc = allowHevc,
-                                    keepScreenOn = keepScreenOn,
+                                    useTls = useTls,
+                                    pin = trimmedPin,
+                                    certFingerprint = normFp,
                                 ),
                             )
                         }
@@ -298,6 +460,78 @@ private fun SettingsScreen(
                 ) {
                     Text(stringResource(R.string.settings_save))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeneralSettingsScreen(
+    initial: AppSettings,
+    avcCaps: DecoderCaps?,
+    hevcCaps: DecoderCaps?,
+    onSave: (AppSettings) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var allowHevc by remember { mutableStateOf(initial.allowHevc) }
+    var keepScreenOn by remember { mutableStateOf(initial.keepScreenOn) }
+    val noneText = stringResource(R.string.settings_none)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.settings_title),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        ToggleRow(stringResource(R.string.settings_hevc), allowHevc) { allowHevc = it }
+        ToggleRow(stringResource(R.string.settings_keep_on), keepScreenOn) { keepScreenOn = it }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_decoders),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "H.264 (AVC): " + (avcCaps?.let { "${it.codecName} (${it.maxWidth}x${it.maxHeight})" } ?: noneText),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = "H.265 (HEVC): " + (hevcCaps?.let { "${it.codecName} (${it.maxWidth}x${it.maxHeight})" } ?: noneText),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.settings_cancel))
+            }
+            Button(
+                onClick = {
+                    onSave(
+                        initial.copy(
+                            allowHevc = allowHevc,
+                            keepScreenOn = keepScreenOn,
+                        ),
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.settings_save))
             }
         }
     }

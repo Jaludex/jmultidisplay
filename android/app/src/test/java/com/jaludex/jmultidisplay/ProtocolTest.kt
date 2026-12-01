@@ -2,6 +2,7 @@ package com.jaludex.jmultidisplay
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -121,5 +122,44 @@ class ProtocolTest {
             ptsUs = 0L,
         )
         assertArrayEquals(sharedInputVector, bytes)
+    }
+
+    @Test
+    fun fecRecoversSingleLossAndPairingUriParsesCleanly() {
+        val payload = ByteArray(503) { ((it * 31) % 251).toByte() }
+        val shards = FecCodec.encodeBlock(42, payload, 4)
+        assertEquals(5, shards.size)
+
+        for (dropIdx in shards.indices) {
+            val dec = FecDecoder(8)
+            var out: ByteArray? = null
+            for (idx in shards.indices.reversed()) {
+                if (idx == dropIdx) continue
+                val wire = shards[idx].encode()
+                val res = dec.pushShard(FecShard.decode(wire)!!)
+                if (res != null) out = res
+            }
+            assertArrayEquals(payload, out)
+        }
+
+        val fp = "a".repeat(64)
+        val parsed = AppPrefs.parsePairingUri("jmd://192.168.0.239:27183?pin=482910&fp=$fp")!!
+        assertEquals("192.168.0.239", parsed.host)
+        assertEquals(27183, parsed.port)
+        assertEquals("482910", parsed.pin)
+        assertEquals(fp, parsed.fingerprint)
+        assertNull(AppPrefs.parsePairingUri("jmd://192.168.0.239:27183?pin=123456&fp=bad"))
+
+        val authOut = ByteArrayOutputStream()
+        Protocol.writeAuth(authOut, "482910")
+        val authFrame = Protocol.readFrame(ByteArrayInputStream(authOut.toByteArray()))
+        assertEquals(FrameType.AUTH, authFrame.type)
+        assertEquals("482910", authFrame.payload.toString(Charsets.UTF_8))
+
+        val fbOut = ByteArrayOutputStream()
+        Protocol.writeFeedback(fbOut, 12_500L, 10, 598)
+        val fbFrame = Protocol.readFrame(ByteArrayInputStream(fbOut.toByteArray()))
+        assertEquals(FrameType.FEEDBACK, fbFrame.type)
+        assertEquals(Protocol.FEEDBACK_SIZE, fbFrame.payload.size)
     }
 }

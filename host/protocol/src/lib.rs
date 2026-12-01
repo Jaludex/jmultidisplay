@@ -1,5 +1,7 @@
 use std::fmt;
 
+pub mod fec;
+
 pub const HEADER_SIZE: usize = 13;
 pub const HELLO_SIZE: usize = 16;
 pub const HELLO_EXT_SIZE: usize = 24;
@@ -7,6 +9,7 @@ pub const HELLO_V2_SIZE: usize = 28;
 pub const CONFIG_SIZE: usize = 12;
 pub const CONFIG_V2_SIZE: usize = 16;
 pub const INPUT_SIZE: usize = 10;
+pub const FEEDBACK_SIZE: usize = 8;
 pub const CODEC_FLAG_H264: u32 = 1 << 0;
 pub const CODEC_FLAG_HEVC: u32 = 1 << 1;
 pub const MAX_FRAME_PAYLOAD: u32 = 16 * 1024 * 1024;
@@ -41,6 +44,9 @@ pub enum FrameType {
     Input = 4,
     Ping = 5,
     Pong = 6,
+    Auth = 7,
+    AuthResult = 8,
+    Feedback = 9,
 }
 
 impl TryFrom<u8> for FrameType {
@@ -54,6 +60,9 @@ impl TryFrom<u8> for FrameType {
             4 => Ok(Self::Input),
             5 => Ok(Self::Ping),
             6 => Ok(Self::Pong),
+            7 => Ok(Self::Auth),
+            8 => Ok(Self::AuthResult),
+            9 => Ok(Self::Feedback),
             other => Err(ProtocolError::UnknownFrameType(other)),
         }
     }
@@ -290,6 +299,83 @@ impl InputPayload {
             x_norm: u32::from_be_bytes(buf[2..6].try_into().unwrap()),
             y_norm: u32::from_be_bytes(buf[6..10].try_into().unwrap()),
         })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeedbackPayload {
+    pub rtt_us: u32,
+    pub loss_permille: u16,
+    pub rx_fps_x10: u16,
+}
+
+impl FeedbackPayload {
+    pub fn encode(self) -> [u8; FEEDBACK_SIZE] {
+        let mut buf = [0u8; FEEDBACK_SIZE];
+        buf[0..4].copy_from_slice(&self.rtt_us.to_be_bytes());
+        buf[4..6].copy_from_slice(&self.loss_permille.to_be_bytes());
+        buf[6..8].copy_from_slice(&self.rx_fps_x10.to_be_bytes());
+        buf
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<Self, ProtocolError> {
+        if buf.len() != FEEDBACK_SIZE {
+            return Err(ProtocolError::InvalidLength {
+                expected: FEEDBACK_SIZE,
+                actual: buf.len(),
+            });
+        }
+        Ok(Self {
+            rtt_us: u32::from_be_bytes(buf[0..4].try_into().unwrap()),
+            loss_permille: u16::from_be_bytes(buf[4..6].try_into().unwrap()),
+            rx_fps_x10: u16::from_be_bytes(buf[6..8].try_into().unwrap()),
+        })
+    }
+}
+
+/// Controlador AIMD de bitrate para WiFi local: recorta 25% ante congestión/pérdida
+/// y recupera +1000 kbps tras 3 ventanas sanas consecutivas.
+#[derive(Debug, Clone)]
+pub struct AdaptiveBitrateController {
+    min_kbps: u32,
+    max_kbps: u32,
+    current_kbps: u32,
+    healthy_streak: u32,
+}
+
+impl AdaptiveBitrateController {
+    pub fn new(initial_kbps: u32, min_kbps: u32, max_kbps: u32) -> Self {
+        let min_k = min_kbps.max(500);
+        let max_k = max_kbps.max(min_k);
+        Self {
+            min_kbps: min_k,
+            max_kbps: max_k,
+            current_kbps: initial_kbps.clamp(min_k, max_k),
+            healthy_streak: 0,
+        }
+    }
+
+    pub fn current_kbps(&self) -> u32 {
+        self.current_kbps
+    }
+
+    /// Evalúa una ventana de telemetría y devuelve `Some(nuevo_bitrate_kbps)` si cambió.
+    pub fn update(&mut self, rtt_us: u32, loss_permille: u16) -> Option<u32> {
+        let prev = self.current_kbps;
+        let rtt_ms = rtt_us as f64 / 1000.0;
+        if loss_permille >= 20 || rtt_ms > 45.0 {
+            self.healthy_streak = 0;
+            self.current_kbps = ((self.current_kbps * 3) / 4).max(self.min_kbps);
+        } else if loss_permille == 0 && rtt_ms < 20.0 {
+            self.healthy_streak += 1;
+            if self.healthy_streak >= 3 {
+                self.healthy_streak = 0;
+                self.current_kbps = (self.current_kbps + 1000).min(self.max_kbps);
+            }
+        } else {
+            self.healthy_streak = 0;
+        }
+        (self.current_kbps != prev).then_some(self.current_kbps)
     }
 }
 
@@ -569,5 +655,33 @@ mod tests {
             FrameHeader::decode(&bad[..5]),
             Err(ProtocolError::InvalidLength { expected: 13, actual: 5 })
         ));
+    }
+
+    #[test]
+    fn auth_and_feedback_roundtrip_and_aimd_controller() {
+        let auth_hdr = FrameHeader {
+            frame_type: FrameType::Auth,
+            payload_len: 6,
+            pts_us: 0,
+        };
+        assert_eq!(FrameHeader::decode(&auth_hdr.encode()), Ok(auth_hdr));
+        assert_eq!(FrameType::try_from(8), Ok(FrameType::AuthResult));
+
+        let fb = FeedbackPayload {
+            rtt_us: 12_500,
+            loss_permille: 0,
+            rx_fps_x10: 598,
+        };
+        assert_eq!(FeedbackPayload::decode(&fb.encode()), Ok(fb));
+
+        let mut aimd = AdaptiveBitrateController::new(12_000, 3_000, 20_000);
+        // Congestión por RTT > 45 ms reduce 25% -> 9000 kbps.
+        assert_eq!(aimd.update(60_000, 0), Some(9_000));
+        // Pérdida >= 2% reduce otro 25% -> 6750 kbps.
+        assert_eq!(aimd.update(10_000, 30), Some(6_750));
+        // 3 ventanas sanas seguidas incrementan +1000 kbps -> 7750 kbps.
+        assert_eq!(aimd.update(8_000, 0), None);
+        assert_eq!(aimd.update(8_000, 0), None);
+        assert_eq!(aimd.update(8_000, 0), Some(7_750));
     }
 }

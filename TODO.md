@@ -73,9 +73,14 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 
 ## F6. Red local (WiFi)
 
-- [ ] Descubrimiento por mDNS (`mdns-sd` / `NsdManager`).
-- [ ] Emparejamiento con PIN/QR y cifrado TLS (`rustls`).
-- [ ] Bitrate adaptativo y recuperación de pérdidas (FEC/RTP, inspirado en técnicas de Sunshine sin copiar código GPL).
+- [x] Descubrimiento por mDNS (`mdns-sd` en `host/app/src/wifi.rs` / `NsdManager` en `WifiDiscovery.kt`; verificado en LAN con `avahi-browse -rt _jmultidisplay._tcp`).
+- [x] Emparejamiento con PIN/QR y cifrado TLS (`rustls` con ECDSA P-256 `0o600`, pinning SHA-256 en Android, URI `jmd://` + QR ASCII, verificación de PIN en tiempo constante y rate limiting; pruebas en `docs/benchmarks/wifi-vs-usb.md`).
+- [x] Bitrate adaptativo y recuperación de pérdidas (`AdaptiveBitrateController` AIMD activo en vivo sobre `FrameType::Feedback` y módulo XOR-FEC en `host/protocol/src/fec.rs` + `android/.../Fec.kt` con tests unitarios compartidos; detalles en `docs/benchmarks/wifi-vs-usb.md`).
+- [x] **Mejorar UI de Android para conexión dual (USB + inalámbrica):** texto de espera neutro en `MainActivity`, botón y pantalla dedicada de **Conexión USB** (guía paso a paso de Depuración USB y modo `127.0.0.1`), botón y pantalla dedicada de **Conexión inalámbrica** (descubrimiento mDNS, host/puerto, TLS, PIN y URI `jmd://`) junto a **Configuración**.
+- [x] **Mejorar UI de escritorio (Slint) con sección WiFi dedicada:** sección independiente **Conexión WiFi (LAN)** debajo de USB en `gui.rs`, con tarjeta destacada que muestra el PIN de emparejamiento en fuente grande (`24px`) al iniciar servidor WiFi.
+- [ ] **Mitigar tirones residuales en WiFi:**
+  - **Fase 1 (pipeline y presentación):** desacoplar lectura de red y `MediaCodec` en `MainActivity.kt` con cola acotada, Frame Pacing alineado a VSync y pacing de ráfagas en el host.
+  - **Fase 2 (transporte UDP cifrado + FEC):** mantener TCP+TLS solo para control (`HELLO`, `CONFIG`, `INPUT`, `Feedback`, `RequestIdr`) y enviar `VIDEO` por UDP cifrado (`AES-128-GCM`) fragmentado por MTU con XOR-FEC y solicitud inmediata de IDR.
 
 ## F7. Empaquetado y distribución
 
@@ -83,6 +88,7 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 - [ ] Linux: paquete RPM / Flatpak + incluir regla `udev` (`99-jmultidisplay-uinput.rules` con `TAG+="uaccess"`) para garantizar acceso a `/dev/uinput` sin `sudo` en cualquier distribución.
 - [ ] Windows: instalador MSI único sin pasos manuales para el usuario final, empaquetando el driver virtual MttVDD firmado (`devcon`/`pnputil`), las claves de registro (`HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver` → `VDDPATH` / `SettingsPath`), el runtime mínimo de GStreamer MSVC y `adb.exe` (Android Platform Tools).
 - [ ] Android: APK firmado para distribución.
+- [ ] **Logos, créditos y metadatos de las aplicaciones:** añadir iconos/logos propios (icono adaptativo Android, `.desktop`/icono Linux, icono y versión del ejecutable Windows) y pantalla/sección de créditos y metadatos de `JMultiDisplay`.
 
 ## Estado actual tras validación en Linux (`develop`)
 

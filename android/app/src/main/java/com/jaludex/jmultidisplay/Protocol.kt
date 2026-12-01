@@ -14,6 +14,9 @@ object FrameType {
     const val INPUT: Byte = 4
     const val PING: Byte = 5
     const val PONG: Byte = 6
+    const val AUTH: Byte = 7
+    const val AUTH_RESULT: Byte = 8
+    const val FEEDBACK: Byte = 9
 }
 
 data class Frame(
@@ -48,6 +51,7 @@ object Protocol {
     const val CONFIG_SIZE = 12
     const val CONFIG_V2_SIZE = 16
     const val INPUT_SIZE = 10
+    const val FEEDBACK_SIZE = 8
     const val CODEC_FLAG_H264 = 1
     const val CODEC_FLAG_HEVC = 2
     private const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
@@ -110,6 +114,22 @@ object Protocol {
 
     fun writePing(out: OutputStream, ptsUs: Long) {
         out.write(encodeFrame(FrameType.PING, ptsUs, ByteArray(0)))
+        out.flush()
+    }
+
+    fun writeAuth(out: OutputStream, pin: String) {
+        val bytes = pin.trim().toByteArray(Charsets.UTF_8)
+        out.write(encodeFrame(FrameType.AUTH, 0L, bytes))
+        out.flush()
+    }
+
+    fun writeFeedback(out: OutputStream, rttUs: Long, lossPermille: Int, rxFpsX10: Int) {
+        val payload = ByteBuffer.allocate(FEEDBACK_SIZE).order(ByteOrder.BIG_ENDIAN)
+            .putInt(rttUs.coerceIn(0L, 0xFFFF_FFFFL).toInt())
+            .putShort(lossPermille.coerceIn(0, 1000).toShort())
+            .putShort(rxFpsX10.coerceIn(0, 65535).toShort())
+            .array()
+        out.write(encodeFrame(FrameType.FEEDBACK, 0L, payload))
         out.flush()
     }
 

@@ -12,10 +12,11 @@ use platform_windows as platform;
 
 mod gui;
 mod profiles;
+mod wifi;
 
 use std::env;
-use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::ErrorKind;
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -25,9 +26,10 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use protocol::{
-    CODEC_FLAG_HEVC, CONFIG_SIZE, CONFIG_V2_SIZE, DisplayPlan, FrameHeader, FrameType,
-    HEADER_SIZE, HelloPayload, InputPayload, VideoCodec, plan_display,
+    AdaptiveBitrateController, CODEC_FLAG_HEVC, CONFIG_SIZE, CONFIG_V2_SIZE, DisplayPlan,
+    FeedbackPayload, FrameType, HelloPayload, InputPayload, VideoCodec, plan_display,
 };
+use wifi::{PinRateLimiter, TransportReader, TransportWriter};
 
 pub use platform::{InputInjector, InputMode, VirtualDisplay};
 
@@ -129,6 +131,8 @@ pub struct HostConfig {
     pub position: DisplayPosition,
     pub input_mode: InputMode,
     pub bitrate_override: Option<u32>,
+    pub wifi_mode: bool,
+    pub pairing_pin: Option<String>,
 }
 
 impl Default for HostConfig {
@@ -144,6 +148,8 @@ impl Default for HostConfig {
             position: DisplayPosition::Right,
             input_mode: InputMode::Touch,
             bitrate_override: None,
+            wifi_mode: false,
+            pairing_pin: None,
         }
     }
 }
@@ -252,9 +258,21 @@ fn parse_args() -> Result<ParsedArgs, String> {
                     }
                 }
             }
+            "--wifi" => {
+                cfg.wifi_mode = true;
+                cfg.host = "0.0.0.0".to_string();
+                force_cli = true;
+            }
+            "--pin" => {
+                let pin = next(&mut args, "--pin")?;
+                if !(4..=12).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err("PIN inválido (usa 4..=12 dígitos)".to_string());
+                }
+                cfg.pairing_pin = Some(pin);
+            }
             "-h" | "--help" => {
                 println!(
-                    "Uso: jmultidisplay-host [--cli] [--mode quality|balanced|performance] [--orientation auto|landscape|portrait] [--position right|left|top|bottom] [--input touch|pointer] [--encoder auto|nvenc|vaapi|qsv|amf|mf|openh264] [--codec auto|h264|hevc] [--bitrate <kbps>] [--source native|test] [--host 127.0.0.1] [--port 27183]"
+                    "Uso: jmultidisplay-host [--cli] [--wifi] [--pin <dígitos>] [--mode quality|balanced|performance] [--orientation auto|landscape|portrait] [--position right|left|top|bottom] [--input touch|pointer] [--encoder auto|nvenc|vaapi|qsv|amf|mf|openh264] [--codec auto|h264|hevc] [--bitrate <kbps>] [--source native|test] [--host 127.0.0.1] [--port 27183]"
                 );
                 std::process::exit(0);
             }
@@ -368,6 +386,7 @@ fn build_pipeline_desc(
     enc: ResolvedEncoder,
     bitrate_kbps: u32,
     keepalive_ms: u32,
+    wifi_mode: bool,
 ) -> String {
     let rotate_90 = plan.config.rotation_deg == 90;
     let download_fmt = match enc.kind {
@@ -398,26 +417,33 @@ fn build_pipeline_desc(
     };
 
     let enc_desc = match enc.kind {
-        EncoderKind::Nvenc => format!(
-            "{} tune=ultra-low-latency preset=p1 zerolatency=true \
-             rc-mode=cbr bitrate={bitrate_kbps} gop-size=-1 bframes=0 repeat-sequence-header=true",
-            enc.factory
-        ),
+        EncoderKind::Nvenc => {
+            let vbv_opt = if wifi_mode {
+                format!(" vbv-buffer-size={}", (bitrate_kbps / 4).max(1000))
+            } else {
+                String::new()
+            };
+            format!(
+                "{} name=enc tune=ultra-low-latency preset=p3 zerolatency=true \
+                 rc-mode=cbr bitrate={bitrate_kbps}{vbv_opt} gop-size=120 bframes=0 repeat-sequence-header=true",
+                enc.factory
+            )
+        }
         EncoderKind::Vaapi => format!(
-            "{} rate-control=cbr bitrate={bitrate_kbps} key-int-max=60 b-frames=0",
+            "{} name=enc rate-control=cbr bitrate={bitrate_kbps} key-int-max=60 b-frames=0",
             enc.factory
         ),
         EncoderKind::Qsv => format!(
-            "{} rate-control=cbr bitrate={bitrate_kbps} gop-size=60 b-frames=0 low-latency=true",
+            "{} name=enc rate-control=cbr bitrate={bitrate_kbps} gop-size=60 b-frames=0 low-latency=true",
             enc.factory
         ),
         EncoderKind::Amf => format!(
-            "{} rate-control=cbr bitrate={} usage=ultra-low-latency gop-size=60 b-frames=0",
+            "{} name=enc rate-control=cbr bitrate={} usage=ultra-low-latency gop-size=60 b-frames=0",
             enc.factory,
             u64::from(bitrate_kbps) * 1000
         ),
         EncoderKind::Mf => format!(
-            "{} bitrate={bitrate_kbps} low-latency=true gop-size=60 bframes=0",
+            "{} name=enc bitrate={bitrate_kbps} low-latency=true gop-size=60 bframes=0",
             enc.factory
         ),
         EncoderKind::Openh264 => {
@@ -425,7 +451,7 @@ fn build_pipeline_desc(
                 .map(|n| n.get().clamp(1, 4))
                 .unwrap_or(2);
             format!(
-                "{} usage-type=screen complexity=low rate-control=bitrate \
+                "{} name=enc usage-type=screen complexity=low rate-control=bitrate \
                  bitrate={} gop-size=60 enable-frame-skip=false \
                  multi-thread={threads} slice-mode=auto ! \
                  video/x-h264,profile=constrained-baseline",
@@ -446,50 +472,22 @@ fn build_pipeline_desc(
 
     format!(
         "{source_desc} ! {enc_desc} ! {parser_caps} ! \
-         appsink name=sink sync=false max-buffers=1 drop=true"
+         appsink name=sink sync=false max-buffers=4 drop=false"
     )
 }
 
-fn write_frame(
-    writer: &Mutex<TcpStream>,
-    frame_type: FrameType,
-    pts_us: u64,
-    payload: &[u8],
-) -> std::io::Result<()> {
-    let header = FrameHeader {
-        frame_type,
-        payload_len: payload.len() as u32,
-        pts_us,
+fn apply_encoder_bitrate(enc_elem: &gst::Element, kind: EncoderKind, kbps: u32) {
+    let val: u64 = match kind {
+        EncoderKind::Amf | EncoderKind::Openh264 => u64::from(kbps) * 1000,
+        _ => u64::from(kbps),
+    };
+    enc_elem.set_property_from_str("bitrate", &val.to_string());
+    if kind == EncoderKind::Nvenc {
+        enc_elem.set_property_from_str("vbv-buffer-size", &(kbps / 4).max(1000).to_string());
     }
-    .encode();
-    let mut stream = writer.lock().unwrap();
-    stream.write_all(&header)?;
-    if !payload.is_empty() {
-        stream.write_all(payload)?;
-    }
-    Ok(())
 }
 
-const MAX_CLIENT_PAYLOAD: u32 = 64 * 1024;
 const VMON_GRACE_PERIOD: Duration = Duration::from_secs(5);
-
-fn read_frame(stream: &mut TcpStream) -> std::io::Result<(FrameHeader, Vec<u8>)> {
-    let mut hdr_buf = [0u8; HEADER_SIZE];
-    stream.read_exact(&mut hdr_buf)?;
-    let header = FrameHeader::decode(&hdr_buf)
-        .map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
-    if header.payload_len > MAX_CLIENT_PAYLOAD {
-        return Err(std::io::Error::new(
-            ErrorKind::InvalidData,
-            format!("payload demasiado grande: {} bytes", header.payload_len),
-        ));
-    }
-    let mut payload = vec![0u8; header.payload_len as usize];
-    if !payload.is_empty() {
-        stream.read_exact(&mut payload)?;
-    }
-    Ok((header, payload))
-}
 
 fn is_stopped(session_stop: &AtomicBool) -> bool {
     GLOBAL_STOP.load(Ordering::Relaxed) || session_stop.load(Ordering::Relaxed)
@@ -581,20 +579,36 @@ fn acquire_virtual_display(
     Ok(vm)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_client(
-    mut reader: TcpStream,
+    stream: TcpStream,
+    peer_ip: IpAddr,
     cfg: &HostConfig,
     session_stop: &Arc<AtomicBool>,
     on_status: &StatusCallback,
     pool: &Arc<Mutex<ServerPool>>,
     slot: &mut ActiveSlot,
+    wifi_ctx: Option<&(Arc<rustls::ServerConfig>, String, Arc<Mutex<PinRateLimiter>>)>,
 ) -> Result<(), String> {
     // En Windows los sockets aceptados de un listener no-bloqueante heredan non-blocking.
-    let _ = reader.set_nonblocking(false);
-    let _ = reader.set_nodelay(true);
-    let _ = reader.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
+    if wifi_ctx.is_some() {
+        // Evita bufferbloat en WiFi (enlaces 2.4 GHz / congestión) acotando la cola TCP del kernel.
+        let _ = socket2::SockRef::from(&stream).set_send_buffer_size(64 * 1024);
+    }
 
-    let (hdr, payload) = read_frame(&mut reader).map_err(|e| format!("error leyendo HELLO: {e}"))?;
+    let (writer, mut reader) = if let Some((tls_cfg, pin, limiter)) = wifi_ctx {
+        wifi::accept_tls_and_authenticate(stream, tls_cfg, pin, peer_ip, limiter)?
+    } else {
+        let w = TransportWriter::Plain(Arc::new(Mutex::new(stream)));
+        let r = TransportReader::new(w.clone());
+        (w, r)
+    };
+
+    let (hdr, payload) = reader
+        .read_frame_blocking(Duration::from_secs(5))
+        .map_err(|e| format!("error leyendo HELLO: {e}"))?;
     if hdr.frame_type != FrameType::Hello {
         return Err(format!("primer mensaje inesperado: {:?}", hdr.frame_type));
     }
@@ -602,7 +616,16 @@ fn handle_client(
     let hello = apply_orientation_lock(raw_hello, cfg.orientation);
     let enc = negotiate_encoder(cfg, hello)?;
     let (max_w, max_h, default_bitrate, keepalive_ms) = cfg.mode.params();
-    let bitrate_kbps = cfg.bitrate_override.unwrap_or(default_bitrate);
+    let initial_bitrate = if cfg.wifi_mode {
+        match cfg.mode {
+            PerfMode::Quality => 8_000,
+            PerfMode::Balanced => 6_000,
+            PerfMode::Performance => 4_000,
+        }
+    } else {
+        default_bitrate
+    };
+    let bitrate_kbps = cfg.bitrate_override.unwrap_or(initial_bitrate);
     let mut plan = plan_display(hello, max_w, max_h);
     plan.config.codec = enc.codec;
 
@@ -635,25 +658,6 @@ fn handle_client(
         bitrate_kbps
     );
     on_status(&msg, "Conectando monitor virtual...");
-
-    let writer = Arc::new(Mutex::new(
-        reader
-            .try_clone()
-            .map_err(|e| format!("error clonando socket: {e}"))?,
-    ));
-
-    let use_v2_cfg = payload.len() >= protocol::HELLO_V2_SIZE || enc.codec != VideoCodec::H264;
-    if use_v2_cfg {
-        let config_bytes = plan.config.encode_v2();
-        assert_eq!(config_bytes.len(), CONFIG_V2_SIZE);
-        write_frame(&writer, FrameType::Config, 0, &config_bytes)
-            .map_err(|e| format!("error enviando CONFIG: {e}"))?;
-    } else {
-        let config_bytes = plan.config.encode();
-        assert_eq!(config_bytes.len(), CONFIG_SIZE);
-        write_frame(&writer, FrameType::Config, 0, &config_bytes)
-            .map_err(|e| format!("error enviando CONFIG: {e}"))?;
-    }
 
     let mut vmon = match cfg.source {
         SourceMode::Native => Some(acquire_virtual_display(
@@ -696,8 +700,15 @@ fn handle_client(
         }
     };
 
-    let pipeline_desc =
-        build_pipeline_desc(cfg.source, vmon.as_ref(), plan, enc, bitrate_kbps, keepalive_ms);
+    let pipeline_desc = build_pipeline_desc(
+        cfg.source,
+        vmon.as_ref(),
+        plan,
+        enc,
+        bitrate_kbps,
+        keepalive_ms,
+        cfg.wifi_mode,
+    );
     println!("Pipeline: {pipeline_desc}");
 
     let pipeline = gst::parse::launch(&pipeline_desc)
@@ -711,7 +722,7 @@ fn handle_client(
         .downcast::<gst_app::AppSink>()
         .map_err(|_| "'sink' no es un AppSink".to_string())?;
 
-    let writer_cb = Arc::clone(&writer);
+    let writer_cb = writer.clone();
     let dead = Arc::new(AtomicBool::new(false));
     let dead_cb = Arc::clone(&dead);
     let stop_cb = Arc::clone(session_stop);
@@ -731,7 +742,7 @@ fn handle_client(
                 let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
                 let pts_us = buffer.pts().map(|t| t.useconds()).unwrap_or(0);
 
-                if let Err(e) = write_frame(&writer_cb, FrameType::Video, pts_us, map.as_slice()) {
+                if let Err(e) = writer_cb.write_frame(FrameType::Video, pts_us, map.as_slice()) {
                     eprintln!("Error enviando VIDEO: {e}");
                     dead_cb.store(true, Ordering::Relaxed);
                     return Err(gst::FlowError::Eos);
@@ -739,7 +750,7 @@ fn handle_client(
 
                 let mut st = stats_cb.lock().unwrap();
                 st.0 += 1;
-                st.1 += (HEADER_SIZE + map.len()) as u64;
+                st.1 += (protocol::HEADER_SIZE + map.len()) as u64;
                 let elapsed = st.2.elapsed().as_secs_f64();
                 if elapsed >= 2.0 {
                     let fps = st.0 as f64 / elapsed;
@@ -756,6 +767,22 @@ fn handle_client(
             .build(),
     );
 
+    // Enviar CONFIG justo antes de iniciar el pipeline evita ~2.5 s de RTT inicial en el cliente mientras abre Portal/input.
+    let use_v2_cfg = payload.len() >= protocol::HELLO_V2_SIZE || enc.codec != VideoCodec::H264;
+    if use_v2_cfg {
+        let config_bytes = plan.config.encode_v2();
+        assert_eq!(config_bytes.len(), CONFIG_V2_SIZE);
+        writer
+            .write_frame(FrameType::Config, 0, &config_bytes)
+            .map_err(|e| format!("error enviando CONFIG: {e}"))?;
+    } else {
+        let config_bytes = plan.config.encode();
+        assert_eq!(config_bytes.len(), CONFIG_SIZE);
+        writer
+            .write_frame(FrameType::Config, 0, &config_bytes)
+            .map_err(|e| format!("error enviando CONFIG: {e}"))?;
+    }
+
     pipeline
         .set_state(gst::State::Playing)
         .map_err(|e| format!("no se pudo iniciar el pipeline: {e}"))?;
@@ -767,7 +794,8 @@ fn handle_client(
         vm.align_and_wake();
     }
 
-    let _ = reader.set_read_timeout(Some(Duration::from_millis(200)));
+    let enc_elem = pipeline.by_name("enc");
+    let mut aimd = AdaptiveBitrateController::new(bitrate_kbps, 2_500, bitrate_kbps);
     let bus = pipeline.bus();
 
     while !is_stopped(session_stop) && !dead.load(Ordering::Relaxed) {
@@ -780,10 +808,10 @@ fn handle_client(
             }
         }
 
-        match read_frame(&mut reader) {
-            Ok((h, p)) => match h.frame_type {
+        match reader.read_frame_poll() {
+            Ok(Some((h, p))) => match h.frame_type {
                 FrameType::Ping => {
-                    if let Err(e) = write_frame(&writer, FrameType::Pong, h.pts_us, &p) {
+                    if let Err(e) = writer.write_frame(FrameType::Pong, h.pts_us, &p) {
                         eprintln!("Error enviando PONG: {e}");
                         break;
                     }
@@ -793,11 +821,26 @@ fn handle_client(
                         inj.inject(ev);
                     }
                 }
+                FrameType::Feedback => {
+                    if cfg.wifi_mode && cfg.bitrate_override.is_none() {
+                        if let Ok(fb) = FeedbackPayload::decode(&p) {
+                            if let Some(new_kbps) = aimd.update(fb.rtt_us, fb.loss_permille) {
+                                if let Some(ref elem) = enc_elem {
+                                    apply_encoder_bitrate(elem, enc.kind, new_kbps);
+                                    println!(
+                                        "AIMD WiFi bitrate -> {} kbps (rtt={:.1} ms, loss={}‰)",
+                                        new_kbps,
+                                        fb.rtt_us as f64 / 1000.0,
+                                        fb.loss_permille
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => {}
             },
-            Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
-                continue;
-            }
+            Ok(None) => thread::sleep(Duration::from_millis(2)),
             Err(_) => {
                 println!("Cliente desconectado");
                 break;
@@ -806,7 +849,7 @@ fn handle_client(
     }
 
     // Cierra el socket antes de bajar GStreamer para desbloquear cualquier write_all en new_sample.
-    let _ = reader.shutdown(std::net::Shutdown::Both);
+    writer.shutdown();
     let _ = pipeline.set_state(gst::State::Null);
 
     // Mantiene el monitor virtual vivo unos segundos si no quedan más clientes activos.
@@ -834,19 +877,58 @@ pub fn run_server(
 ) -> Result<(), String> {
     let default_enc = resolve_encoder_for_codec(cfg.encoder, VideoCodec::H264)
         .or_else(|_| resolve_encoder_for_codec(cfg.encoder, VideoCodec::Hevc))?;
+
+    let (wifi_ctx, _mdns_guard, wait_msg) = if cfg.wifi_mode {
+        let local_ip = wifi::detect_local_ipv4();
+        let tls_id = wifi::load_or_generate_tls_identity(&local_ip)?;
+        let pin = cfg
+            .pairing_pin
+            .clone()
+            .unwrap_or_else(wifi::generate_ephemeral_pin);
+        let uri = wifi::build_pairing_uri(&local_ip, cfg.port, &pin, &tls_id.fingerprint_hex);
+        let mdns = match wifi::MdnsAdvertiser::start(cfg.port, &local_ip, &tls_id.fingerprint_hex) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("Aviso mDNS no disponible: {e}");
+                None
+            }
+        };
+        println!("WiFi TLS activo: {local_ip}:{} | PIN: {pin} | FP: {}", cfg.port, tls_id.fingerprint_hex);
+        println!("URI de emparejamiento: {uri}");
+        println!("{}", wifi::render_qr_ascii(&uri));
+        let msg = format!(
+            "WiFi TLS en {local_ip}:{} · PIN: {pin} · FP: {}...",
+            cfg.port,
+            &tls_id.fingerprint_hex[..12]
+        );
+        let limiter = Arc::new(Mutex::new(PinRateLimiter::default()));
+        (Some((tls_id.server_config, pin, limiter)), mdns, msg)
+    } else {
+        (
+            None,
+            None,
+            format!(
+                "Esperando dispositivo en {}:{} ({})",
+                cfg.host, cfg.port, default_enc.factory
+            ),
+        )
+    };
+
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = TcpListener::bind(&addr).map_err(|e| format!("No se pudo escuchar en {addr}: {e}"))?;
-    if let Ok(local) = listener.local_addr() {
-        if !local.ip().is_loopback() {
-            eprintln!(
-                "ADVERTENCIA DE SEGURIDAD: escuchando en interfaz no-loopback ({local}) sin TLS ni autenticación."
-            );
+    if !cfg.wifi_mode {
+        if let Ok(local) = listener.local_addr() {
+            if !local.ip().is_loopback() {
+                eprintln!(
+                    "ADVERTENCIA DE SEGURIDAD: escuchando en interfaz no-loopback ({local}) sin TLS ni autenticación."
+                );
+            }
         }
     }
     let _ = listener.set_nonblocking(true);
-    let wait_msg = format!("Esperando dispositivo en {addr} ({})", default_enc.factory);
     println!(
-        "Escuchando TCP en {addr} (modo={}, encoder={}, codec={:?})",
+        "Escuchando TCP{} en {addr} (modo={}, encoder={}, codec={:?})",
+        if cfg.wifi_mode { " (TLS+PIN)" } else { "" },
         cfg.mode.as_str(),
         default_enc.factory,
         cfg.codec
@@ -867,14 +949,22 @@ pub fn run_server(
                 let status_c = Arc::clone(&on_status);
                 let pool_c = Arc::clone(&pool);
                 let wait_c = wait_msg.clone();
+                let wifi_c = wifi_ctx.clone();
                 let h = thread::spawn(move || {
                     let mut slot = ActiveSlot {
                         pool: Arc::clone(&pool_c),
                         output_name: None,
                     };
-                    if let Err(e) =
-                        handle_client(stream, &cfg_c, &stop_c, &status_c, &pool_c, &mut slot)
-                    {
+                    if let Err(e) = handle_client(
+                        stream,
+                        peer.ip(),
+                        &cfg_c,
+                        &stop_c,
+                        &status_c,
+                        &pool_c,
+                        &mut slot,
+                        wifi_c.as_ref(),
+                    ) {
                         eprintln!("Sesión finalizada con error: {e}");
                         status_c(&format!("Error de sesión: {e}"), "0.0 fps | 0 kbps");
                     } else if !is_stopped(&stop_c)

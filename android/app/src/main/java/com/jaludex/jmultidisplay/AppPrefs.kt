@@ -2,6 +2,7 @@ package com.jaludex.jmultidisplay
 
 import android.content.Context
 import android.media.MediaCodecList
+import java.net.URI
 import java.util.Locale
 
 data class AppSettings(
@@ -9,6 +10,16 @@ data class AppSettings(
     val port: Int = AppPrefs.DEFAULT_PORT,
     val allowHevc: Boolean = true,
     val keepScreenOn: Boolean = true,
+    val useTls: Boolean = false,
+    val pin: String = "",
+    val certFingerprint: String = "",
+)
+
+data class PairingInfo(
+    val host: String,
+    val port: Int,
+    val pin: String,
+    val fingerprint: String,
 )
 
 data class DecoderCaps(
@@ -23,11 +34,43 @@ object AppPrefs {
     private const val KEY_PORT = "port"
     private const val KEY_ALLOW_HEVC = "allow_hevc"
     private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+    private const val KEY_USE_TLS = "use_tls"
+    private const val KEY_PIN = "pin"
+    private const val KEY_CERT_FP = "cert_fp"
 
     const val DEFAULT_HOST = "127.0.0.1"
     const val DEFAULT_PORT = 27183
     const val MIME_AVC = "video/avc"
     const val MIME_HEVC = "video/hevc"
+
+    fun normalizeFingerprint(raw: String): String =
+        raw.trim().replace(":", "").lowercase(Locale.US)
+
+    fun isValidFingerprint(fp: String): Boolean =
+        fp.length == 64 && fp.all { it in '0'..'9' || it in 'a'..'f' }
+
+    fun parsePairingUri(raw: String): PairingInfo? {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("jmd://")) return null
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val host = uri.host?.trim().orEmpty()
+        val port = if (uri.port > 0) uri.port else DEFAULT_PORT
+        if (host.isEmpty() || port !in 1..65535) return null
+        var pin = ""
+        var fp = ""
+        for (pair in uri.rawQuery.orEmpty().split('&')) {
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            val k = pair.substring(0, idx)
+            val v = pair.substring(idx + 1)
+            when (k) {
+                "pin" -> pin = v.trim()
+                "fp" -> fp = normalizeFingerprint(v)
+            }
+        }
+        if (pin.isEmpty() || !isValidFingerprint(fp)) return null
+        return PairingInfo(host = host, port = port, pin = pin, fingerprint = fp)
+    }
 
     fun load(context: Context): AppSettings {
         val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -38,6 +81,9 @@ object AppPrefs {
             port = port,
             allowHevc = sp.getBoolean(KEY_ALLOW_HEVC, true),
             keepScreenOn = sp.getBoolean(KEY_KEEP_SCREEN_ON, true),
+            useTls = sp.getBoolean(KEY_USE_TLS, false),
+            pin = sp.getString(KEY_PIN, "")?.trim().orEmpty(),
+            certFingerprint = normalizeFingerprint(sp.getString(KEY_CERT_FP, "").orEmpty()),
         )
     }
 
@@ -47,6 +93,9 @@ object AppPrefs {
             .putInt(KEY_PORT, settings.port.coerceIn(1, 65535))
             .putBoolean(KEY_ALLOW_HEVC, settings.allowHevc)
             .putBoolean(KEY_KEEP_SCREEN_ON, settings.keepScreenOn)
+            .putBoolean(KEY_USE_TLS, settings.useTls)
+            .putString(KEY_PIN, settings.pin.trim())
+            .putString(KEY_CERT_FP, normalizeFingerprint(settings.certFingerprint))
             .apply()
     }
 

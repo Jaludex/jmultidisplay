@@ -1,9 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">JMultiDisplay</string>
-    <string name="status_waiting">Esperando conexión del host por USB…</string>
+    <string name="status_waiting">Esperando conexión del host (USB o WiFi)…</string>
     <string name="status_connecting">Conectando con el host…</string>
+    <string name="status_auth_failed">Error de autenticación TLS / PIN</string>
+    <string name="btn_usb_connect">Conexión USB</string>
+    <string name="btn_wifi_connect">Conexión inalámbrica</string>
     <string name="btn_settings">Configuración</string>
+    <string name="usb_screen_title">Conexión USB</string>
+    <string name="usb_use_mode">Usar modo USB (127.0.0.1)</string>
+    <string name="wifi_screen_title">Conexión inalámbrica</string>
+    <string name="wifi_selected_pc">PC seleccionado: %1$s</string>
+    <string name="wifi_advanced_show">Ajustes avanzados</string>
+    <string name="wifi_advanced_hide">Ocultar ajustes avanzados</string>
+    <string name="wifi_select_pc_hint">Selecciona un PC detectado o abre Ajustes avanzados para configurarlo manualmente.</string>
+    <string name="btn_back">Volver</string>
     <string name="settings_title">Configuración de JMultiDisplay</string>
     <string name="settings_host">Dirección / IP del host</string>
     <string name="settings_port">Puerto TCP</string>
@@ -13,6 +24,13 @@
     <string name="settings_usb_guide_title">Activar Depuración USB (modo por cable)</string>
     <string name="settings_usb_guide_steps">1. Abre Ajustes -&gt; Acerca del dispositivo / tablet.\n2. Pulsa 7 veces en Número de compilación para desbloquear Opciones de desarrollador.\n3. Entra en Opciones de desarrollador y activa Depuración USB.\n4. Conecta el cable USB al PC y pulsa Permitir.</string>
     <string name="settings_open_dev_options">Abrir opciones de desarrollador</string>
+    <string name="settings_tls">Modo WiFi cifrado (TLS + PIN)</string>
+    <string name="settings_pin">PIN de emparejamiento</string>
+    <string name="settings_fp">Huella TLS SHA-256</string>
+    <string name="settings_uri">URI de emparejamiento (jmd://…)</string>
+    <string name="settings_wifi_hosts">PCs detectados en WiFi (mDNS)</string>
+    <string name="settings_wifi_scanning">Buscando en la red local…</string>
+    <string name="settings_tls_invalid">El modo TLS requiere PIN y huella SHA-256 de 64 caracteres.</string>
     <string name="settings_none">Ninguno</string>
     <string name="settings_save">Guardar</string>
     <string name="settings_cancel">Cancelar</string>
