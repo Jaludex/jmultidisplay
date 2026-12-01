@@ -81,6 +81,7 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 - [x] **Mitigar tirones residuales en WiFi:**
   - **Fase 1 (pipeline y presentación):** lectura de red desacoplada de `MediaCodec` (`decodeThread` + `ArrayBlockingQueue(8)`), Frame Pacing respecto a `refreshMhz` en `drainThread` (`MainActivity.kt`) y pacing de ráfagas en host.
   - **Fase 2 (transporte UDP cifrado + FEC):** TCP+TLS dedicado a control (`HELLO`, `CONFIG`, `INPUT`, `Feedback`, `UdpSetup`, `RequestIdr`) y `VIDEO` por UDP cifrado (`AES-128-GCM` con `ring` / `Cipher`) fragmentado por MTU con `XOR-FEC`, recuperación ante pérdida y `RequestIdr` automático (verificado en vivo con `--source test` a `60.0 fps` y `PING RTT` `5.21–7.62 ms` en `docs/benchmarks/wifi-vs-usb.md`; falta validación visual con `--source native` y pantalla desbloqueada).
+- [ ] *(Opcional)* Revisar micro-tirones residuales en WiFi si persisten tras pasar NVENC a IDR bajo demanda (`gop-size=-1`).
 
 ## F7. Empaquetado y distribución
 
