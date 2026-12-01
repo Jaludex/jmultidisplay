@@ -93,12 +93,12 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 
 ## Estado actual tras validación en Linux (`develop`)
 
-- **Compilación y tests en Linux:** `cargo test` (`15/15`: `8` en `jmultidisplay-host` + `7` en `protocol`) y `cargo build --release` en verde con `0` warnings (corregido `unused_mut` en `host/app/src/gui.rs`).
+- **Compilación y tests:** `cargo test` (`23/23`: `12` en `jmultidisplay-host` + `11` en `protocol`) y `cargo build --release` en verde con `0` warnings; `./gradlew test assembleDebug` en verde.
+- **F6 (Red local WiFi) completada:** mDNS (`_jmultidisplay._tcp`), TLS+PIN con pinning SHA-256, AIMD, UDP cifrado `AES-128-GCM` + `XOR-FEC` intercalado multi-paridad, QoS WMM Video `0x88`, `gop-size=-1` (IDR bajo demanda), UI dual USB/WiFi en Android y Slint (detalles en `docs/benchmarks/wifi-vs-usb.md`).
 - **Validación en vivo en Fedora 44 (KDE Wayland + Fire HD 10 `G0011J061032072C`):**
-  - `--source native --codec auto --position right`: Portal `VIRTUAL` (`Virtual-jmultidisplay`, cursor embebido), `/dev/uinput` (`event31 -> Virtual-jmultidisplay`), `nvh265enc` (`Hevc`) y captura de pantalla verificada.
-  - Benchmark de codificadores en `docs/benchmarks/linux-encoders.md`: `nvh265enc` y `nvh264enc` estables a `60.0 fps`; `openh264enc` con `multi-thread` + `slice-mode=auto` alcanza `59.5–60.1 fps` en `quality` (`5.9%` CPU total) y `60.0 fps` en `performance` (`2.7%` CPU total).
-  - Evaluación AOA en `docs/aoa-evaluation.md` y soporte multi-compositor/X11 en `host/app/src/platform_linux.rs` (cubierto por unit tests).
+  - `--source native --codec auto --position right`: Portal `VIRTUAL` (`Virtual-jmultidisplay`, cursor embebido), `/dev/uinput` (`event31 -> Virtual-jmultidisplay`), `nvh265enc` (`Hevc`), `60.0 fps` y USB `PING RTT: 4.16–5.60 ms`.
+  - Benchmarks: `docs/benchmarks/linux-encoders.md`, `docs/benchmarks/windows-encoders.md` y `docs/benchmarks/wifi-vs-usb.md`; evaluación AOA en `docs/aoa-evaluation.md`.
 - **Siguientes pasos abiertos:**
-  1. Probar en vivo X11 (`xrandr`/`evdi`), GNOME Wayland y Hyprland/Sway, más rotación en caliente y ventana Slint en Linux.
-  2. Probar VA-API / QuickSync en Linux (cuando estén disponibles los plugins RPM Fusion o GPU AMD) y `openh264enc` con `--source native`.
-  3. Continuar con **F6 (Red local WiFi)** y **F7 (Empaquetado y distribución)**.
+  1. Continuar con **F7 (Empaquetado y distribución):** logos/créditos/metadatos, RPM/Flatpak + `udev` en Linux, instalador MSI único en Windows y APK firmado en Android.
+  2. Probar en vivo X11 (`xrandr`/`evdi`), GNOME Wayland y Hyprland/Sway, VA-API / QuickSync Linux (al tener RPM Fusion) y `openh264enc` con `--source native`.
+  3. *(Opcional)* Verificar visualmente `--source native` en WiFi con `gop-size=-1` y revisar micro-tirones residuales si persisten.
