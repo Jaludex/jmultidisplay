@@ -95,18 +95,47 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setTextColor(0xFF94A3B8.toInt())
             textSize = 12f
         }
-        val settingsBtn = Button(this).apply {
-            text = getString(R.string.btn_settings)
-            setTextColor(Color.WHITE)
-            isAllCaps = false
-            background = GradientDrawable().apply {
-                setColor(0xFF2563EB.toInt())
-                cornerRadius = dp(10).toFloat()
+        val openScreen: (String) -> Unit = { screen ->
+            startActivity(
+                Intent(this@MainActivity, SettingsActivity::class.java)
+                    .putExtra(SettingsActivity.EXTRA_SCREEN, screen),
+            )
+        }
+        val makeActionBtn: (Int, Int, String) -> Button = { labelRes, bgColor, screen ->
+            Button(this).apply {
+                text = getString(labelRes)
+                setTextColor(Color.WHITE)
+                textSize = 12f
+                isAllCaps = false
+                background = GradientDrawable().apply {
+                    setColor(bgColor)
+                    cornerRadius = dp(10).toFloat()
+                }
+                setPadding(dp(14), dp(9), dp(14), dp(9))
+                setOnClickListener { openScreen(screen) }
             }
-            setPadding(dp(20), dp(10), dp(20), dp(10))
-            setOnClickListener {
-                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
-            }
+        }
+        val usbBtn = makeActionBtn(R.string.btn_usb_connect, 0xFF0F766E.toInt(), SettingsActivity.SCREEN_USB)
+        val wifiBtn = makeActionBtn(R.string.btn_wifi_connect, 0xFF2563EB.toInt(), SettingsActivity.SCREEN_WIRELESS)
+        val settingsBtn = makeActionBtn(R.string.btn_settings, 0xFF334155.toInt(), SettingsActivity.SCREEN_GENERAL)
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(usbBtn)
+            addView(
+                wifiBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { leftMargin = dp(8) },
+            )
+            addView(
+                settingsBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { leftMargin = dp(8) },
+            )
         }
         overlayBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -116,7 +145,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 cornerRadius = dp(16).toFloat()
                 setStroke(dp(1), 0xFF334155.toInt())
             }
-            setPadding(dp(28), dp(22), dp(28), dp(22))
+            setPadding(dp(24), dp(20), dp(24), dp(20))
             addView(titleView)
             addView(
                 statusOverlay,
@@ -133,7 +162,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 ).apply { topMargin = dp(4) },
             )
             addView(
-                settingsBtn,
+                actionsRow,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,

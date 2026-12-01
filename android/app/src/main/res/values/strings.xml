@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">JMultiDisplay</string>
-    <string name="status_waiting">Waiting for host over USB…</string>
+    <string name="status_waiting">Waiting for host connection (USB or WiFi)…</string>
     <string name="status_connecting">Connecting to host…</string>
     <string name="status_auth_failed">TLS / PIN authentication failed</string>
+    <string name="btn_usb_connect">USB Connection</string>
+    <string name="btn_wifi_connect">Wireless Connection</string>
     <string name="btn_settings">Settings</string>
+    <string name="usb_screen_title">USB Connection</string>
+    <string name="usb_use_mode">Use USB mode (127.0.0.1)</string>
+    <string name="wifi_screen_title">Wireless Connection</string>
+    <string name="wifi_selected_pc">Selected PC: %1$s</string>
+    <string name="wifi_advanced_show">Advanced settings</string>
+    <string name="wifi_advanced_hide">Hide advanced settings</string>
+    <string name="wifi_select_pc_hint">Select a discovered PC or open Advanced settings to enter it manually.</string>
+    <string name="btn_back">Back</string>
     <string name="settings_title">JMultiDisplay Settings</string>
     <string name="settings_host">Host IP / Address</string>
     <string name="settings_port">TCP Port</string>
