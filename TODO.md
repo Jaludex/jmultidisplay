@@ -107,14 +107,38 @@ Orden sugerido (la versión, el changelog y la web van al final).
 - [ ] **Al final de todo:** actualizar `CHANGELOG.md` con la versión `1.0.0`.
 - [ ] **Al final de todo:** crear la web del proyecto (landing con descripción, descargas, guía rápida y créditos/licencia).
 
-## Estado actual tras validación en Linux (`develop`)
+## Estado actual tras F7 parcial, auditoría y validación en Linux (`develop`)
 
-- **Compilación y tests:** `cargo test` (`23/23`: `12` en `jmultidisplay-host` + `11` en `protocol`) y `cargo build --release` en verde con `0` warnings; `./gradlew test assembleDebug` en verde.
-- **F6 (Red local WiFi) completada:** mDNS (`_jmultidisplay._tcp`), TLS+PIN con pinning SHA-256, AIMD, UDP cifrado `AES-128-GCM` + `XOR-FEC` intercalado multi-paridad, QoS WMM Video `0x88`, `gop-size=-1` (IDR bajo demanda), UI dual USB/WiFi en Android y Slint (detalles en `docs/benchmarks/wifi-vs-usb.md`).
-- **Validación en vivo en Fedora 44 (KDE Wayland + Fire HD 10 `G0011J061032072C`):**
-  - `--source native --codec auto --position right`: Portal `VIRTUAL` (`Virtual-jmultidisplay`, cursor embebido), `/dev/uinput` (`event31 -> Virtual-jmultidisplay`), `nvh265enc` (`Hevc`), `60.0 fps` y USB `PING RTT: 4.16–5.60 ms`.
-  - Benchmarks: `docs/benchmarks/linux-encoders.md`, `docs/benchmarks/windows-encoders.md` y `docs/benchmarks/wifi-vs-usb.md`; evaluación AOA en `docs/aoa-evaluation.md`.
-- **Siguientes pasos abiertos:**
-  1. Continuar con **F7 (Empaquetado y distribución):** RPM/Flatpak + `udev` en Linux, instalador MSI único en Windows y APK firmado en Android.
-  2. Probar en vivo X11 (`xrandr`/`evdi`), GNOME Wayland y Hyprland/Sway, VA-API / QuickSync Linux (al tener RPM Fusion) y `openh264enc` con `--source native`.
-  3. *(Opcional)* Verificar visualmente `--source native` en WiFi con `gop-size=-1` y revisar micro-tirones residuales si persisten.
+- **Compilación, lint y auditoría (Linux):**
+  - `cargo test --manifest-path host/Cargo.toml`: `24/24` (`13` en `jmultidisplay-host` + `11` en `protocol`) en verde.
+  - `cargo clippy --manifest-path host/Cargo.toml --all-targets -- -D warnings`: `0` warnings.
+  - `cargo audit --file host/Cargo.lock`: `0` CVEs (10 avisos transitivos `unmaintained`).
+  - `cargo build --release --manifest-path host/Cargo.toml`: verde (`host/target/release/jmultidisplay-host`).
+  - `./gradlew test assembleDebug` y `./packaging/android/build-release.sh`: verdes; APK firmado generado en `dist/android/app-release.apk` (`CN=JMultiDisplay, O=Jaludex`, SHA-256 `cf5698ed20e8dcbb3bcc2276b9f428b3ba09656297c8da9acc0bd79ea6360e89`). Keystore local (`android/release.jks`, `android/keystore.properties`) excluido en `.gitignore`.
+  - `./packaging/linux/build-rpm.sh`: verde (`dist/linux/jmultidisplay-0.1.0-1.fc44.x86_64.rpm`, con `.desktop`, regla `udev`, iconos `hicolor` PNG+SVG y licencias).
+- **Fixes clave recientes:**
+  - **Táctil KDE Plasma 6:** `platform_linux.rs` detecta salidas virtuales del portal aunque omitan `"enabled"` en `kscreen-doctor -j`, enlazando `/dev/uinput` al `outputName` real (`Virtual-virtual-xdp-kde-...`) verificado en vivo con Fire HD 10.
+  - **Seguridad y robustez:** PIN WiFi con `SystemRandom` multiplataforma, límite `MAX_CONCURRENT_CLIENTS = 8`, poda en `PinRateLimiter`, cifrado UDP in-place (`seal_in_place_separate_tag`), recuperación de `Mutex` envenenados, escritura atómica en `profiles.rs`; en Android: filtro de IP origen UDP, `offer` con timeout en TCP `VIDEO`, cota de shards en `Fec.kt`, dispatch al hilo principal en `WifiDiscovery` y prefijo `fp:` al seleccionar host mDNS.
+
+### Handoff para continuar en Windows
+
+1. **Sincronizar repo y prerrequisitos:** `git pull origin develop`. Verificar Rust MSVC (`x86_64-pc-windows-msvc`), GStreamer MSVC (`GSTREAMER_1_0_ROOT_MSVC_X86_64`), `adb.exe`, driver MttVDD firmado (`C:\VirtualDisplayDriver`) y WiX Toolset v4/v5:
+   ```powershell
+   dotnet tool install --global wix
+   wix extension add WixToolset.Util.wixext
+   ```
+2. **Validar compilación, tests y recursos Windows** (aún no validados en target Windows):
+   ```powershell
+   cargo test --manifest-path host/Cargo.toml
+   cargo clippy --manifest-path host/Cargo.toml --all-targets -- -D warnings
+   cargo build --release --manifest-path host/Cargo.toml
+   ```
+   Confirmar que `host/app/build.rs` (`winresource` + `assets/jmultidisplay.ico`) y `spawn_windows_tray` (`assets/tray-32.rgba`) compilan sin errores y el icono se ve bien en ejecutable, ventana Slint y bandeja.
+3. **Generar y probar el MSI único:**
+   ```powershell
+   .\packaging\windows\build-msi.ps1 -GStreamerRoot "$env:GSTREAMER_1_0_ROOT_MSVC_X86_64" -AdbDir "<ruta-platform-tools>" -MttVddDir "C:\VirtualDisplayDriver"
+   ```
+   Salida esperada: `dist\windows\JMultiDisplay-0.1.0-x64.msi`. Instalar en una máquina/sesión limpia y verificar MttVDD (`pnputil`), registro `HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver`, arranque desde Menú Inicio (`--gui`) y conexión con la tablet.
+4. **Siguientes pasos abiertos tras validar Windows:**
+   - Completar portables de escritorio (`.tar.gz`/AppImage Linux + `.zip` Windows), workflows CI/CD en GitHub Actions y resto de **F8** (`README.md`, bump `1.0.0`, `CHANGELOG.md` y web).
+   - Probar en vivo X11 (`xrandr`/`evdi`), GNOME Wayland, Hyprland/Sway, VA-API/QuickSync Linux y AMD AMF / QuickSync Windows con captura real.
