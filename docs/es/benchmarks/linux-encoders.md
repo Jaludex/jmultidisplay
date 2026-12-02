@@ -1,3 +1,5 @@
+[English](../../en/benchmarks/linux-encoders.md) | **Español**
+
 # Benchmark de codificadores en Linux (Fedora 44 KDE Wayland)
 
 Registro de rendimiento de los codificadores disponibles en Fedora 44 Linux con transmisión USB en vivo hacia la tablet cliente y ajuste multihilo de `openh264enc`.
@@ -11,7 +13,7 @@ Registro de rendimiento de los codificadores disponibles en Fedora 44 Linux con 
 - **GStreamer:** 1.28.9
 - **Binario probado:** `host/target/release/jmultidisplay-host`
 - **Parámetros:** `--cli --source test --mode <quality|performance> --encoder <enc> --codec <h264|hevc>` (`bitrate=20000 kbps` en `quality` `1736x1088`; `8000 kbps` en `performance` `1152x720`)
-- **Cliente Android:** Amazon Fire HD 10 (`KFMAWI`, `G0011J061032072C`, `OMX.MTK.VIDEO.DECODER.HEVC` / `OMX.MTK.VIDEO.DECODER.AVC`, `HELLO 1200x1920 @ 59.80 Hz`, `dec_max=1920x1088`)
+- **Cliente Android:** Amazon Fire HD 10 (`OMX.MTK.VIDEO.DECODER.HEVC` / `OMX.MTK.VIDEO.DECODER.AVC`, `HELLO 1200x1920 @ 59.80 Hz`, `dec_max=1920x1088`)
 - **Ventana de muestreo:** ~10.0 s por codificador (`videotestsrc is-live=true pattern=ball`). Además se validó flujo real de escritorio (`--source native --codec auto`) con `nvh265enc` vía `xdg-desktop-portal` (~`8.0 fps` en escritorio estático sin movimiento, `1905–3142 kbps`, `/dev/uinput`).
 
 > **Nota metodológica:** El valor `%cpu` de `ps` corresponde a uso relativo a 1 núcleo (100% = 1 hilo completo; sobre 12 hilos lógicos equivale a `%cpu / 12`), e incluye la generación de `videotestsrc`.

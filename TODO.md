@@ -4,7 +4,7 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 
 ## F0. Spike sin código de producción (USB + Linux Wayland KDE)
 
-- [x] Documentar instalación de dependencias (`docs/setup.md`) y protocolo v0 (`docs/protocol.md`).
+- [x] Documentar instalación de dependencias (`docs/es/setup.md` / `docs/en/setup.md`) y protocolo (`docs/es/protocol.md` / `docs/en/protocol.md`).
 - [x] Crear spike host en Python (`tools/spike/virtual_screen.py`) con auto-prueba de tramas (`--selftest`), protección anti-fallback de cámara y modo `--source test`.
 - [x] Crear app Android mínima (`android/`) con Gradle 9.9.3 / AGP 9.5.3 y tests de protocolo (`./gradlew test assembleDebug`).
 - [x] Crear esqueleto del workspace Rust (`host/`) con el crate `protocol` (`cargo test`).
@@ -66,21 +66,21 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 ## Pruebas pendientes en otras GPUs y codificadores
 
 - [ ] Intel / AMD en Linux con VA-API (`vah264enc` / `vaapih264enc`, verificar parámetros de baja latencia y `glcolorconvert ! gldownload ! NV12`). *(En Fedora 44 base, `vainfo` y `libgstva.so` solo incluyen VP8/VP9/MPEG2/JPEG; requiere paquetes RPM Fusion para H.264/HEVC.)*
-- [ ] Intel QuickSync en Linux y Windows (`qsvh264enc` — verificado en Windows 11 con `--source test` a `58.5–60.4 fps` en `docs/benchmarks/windows-encoders.md`; falta Linux —no incluido en `gstreamer1-plugins-bad-free` de Fedora— y captura real de escritorio).
+- [ ] Intel QuickSync en Linux y Windows (`qsvh264enc` — verificado en Windows 11 con `--source test` a `58.5–60.4 fps` en `docs/es/benchmarks/windows-encoders.md`; falta Linux —no incluido en `gstreamer1-plugins-bad-free` de Fedora— y captura real de escritorio).
 - [ ] AMD AMF en Windows (`amfh264enc`).
-- [x] Windows Media Foundation (`mfh264enc`): verificado en Windows 11 con Fire HD 10 (`56.0–60.3 fps`, `PING RTT 4.12–9.16 ms` vía Intel QSV MFT; detalles en `docs/benchmarks/windows-encoders.md`).
-- [ ] Ajuste de rendimiento y consumo de CPU del respaldo por software (`openh264enc`) con captura real de escritorio *(ajuste `multi-thread` + `slice-mode=auto` aplicado en `main.rs`; en Fedora 44 con `--source test` subió a `59.5–60.1 fps` en `quality` `1736x1088` con `5.9%` de CPU total y `60.0 fps` en `performance` con `2.7%` total — ver `docs/benchmarks/linux-encoders.md`; falta medir con captura real de escritorio).*
+- [x] Windows Media Foundation (`mfh264enc`): verificado en Windows 11 con Fire HD 10 (`56.0–60.3 fps`, `PING RTT 4.12–9.16 ms` vía Intel QSV MFT; detalles en `docs/es/benchmarks/windows-encoders.md`).
+- [ ] Ajuste de rendimiento y consumo de CPU del respaldo por software (`openh264enc`) con captura real de escritorio *(ajuste `multi-thread` + `slice-mode=auto` aplicado en `main.rs`; en Fedora 44 con `--source test` subió a `59.5–60.1 fps` en `quality` `1736x1088` con `5.9%` de CPU total y `60.0 fps` en `performance` con `2.7%` total — ver `docs/es/benchmarks/linux-encoders.md`; falta medir con captura real de escritorio).*
 
 ## F6. Red local (WiFi)
 
 - [x] Descubrimiento por mDNS (`mdns-sd` en `host/app/src/wifi.rs` / `NsdManager` en `WifiDiscovery.kt`; verificado en LAN con `avahi-browse -rt _jmultidisplay._tcp`).
-- [x] Emparejamiento con PIN/QR y cifrado TLS (`rustls` con ECDSA P-256 `0o600`, pinning SHA-256 en Android, URI `jmd://` + QR ASCII, verificación de PIN en tiempo constante y rate limiting; pruebas en `docs/benchmarks/wifi-vs-usb.md`).
-- [x] Bitrate adaptativo y recuperación de pérdidas (`AdaptiveBitrateController` AIMD activo en vivo sobre `FrameType::Feedback` y módulo XOR-FEC en `host/protocol/src/fec.rs` + `android/.../Fec.kt` con tests unitarios compartidos; detalles en `docs/benchmarks/wifi-vs-usb.md`).
+- [x] Emparejamiento con PIN/QR y cifrado TLS (`rustls` con ECDSA P-256 `0o600`, pinning SHA-256 en Android, URI `jmd://` + QR ASCII, verificación de PIN en tiempo constante y rate limiting; pruebas en `docs/es/benchmarks/wifi-vs-usb.md`).
+- [x] Bitrate adaptativo y recuperación de pérdidas (`AdaptiveBitrateController` AIMD activo en vivo sobre `FrameType::Feedback` y módulo XOR-FEC en `host/protocol/src/fec.rs` + `android/.../Fec.kt` con tests unitarios compartidos; detalles en `docs/es/benchmarks/wifi-vs-usb.md`).
 - [x] **Mejorar UI de Android para conexión dual (USB + inalámbrica):** texto de espera neutro en `MainActivity`, botón y pantalla dedicada de **Conexión USB** (guía paso a paso de Depuración USB y modo `127.0.0.1`), botón y pantalla dedicada de **Conexión inalámbrica** (descubrimiento mDNS, host/puerto, TLS, PIN y URI `jmd://`) junto a **Configuración**.
 - [x] **Mejorar UI de escritorio (Slint) con sección WiFi dedicada:** sección independiente **Conexión WiFi (LAN)** debajo de USB en `gui.rs`, con tarjeta destacada que muestra el PIN de emparejamiento en fuente grande (`24px`) al iniciar servidor WiFi.
 - [x] **Mitigar tirones residuales en WiFi:**
   - **Fase 1 (pipeline y presentación):** lectura de red desacoplada de `MediaCodec` (`decodeThread` + `ArrayBlockingQueue(8)`), Frame Pacing respecto a `refreshMhz` en `drainThread` (`MainActivity.kt`) y pacing de ráfagas en host.
-  - **Fase 2 (transporte UDP cifrado + FEC):** TCP+TLS dedicado a control (`HELLO`, `CONFIG`, `INPUT`, `Feedback`, `UdpSetup`, `RequestIdr`) y `VIDEO` por UDP cifrado (`AES-128-GCM` con `ring` / `Cipher`) fragmentado por MTU con `XOR-FEC`, recuperación ante pérdida y `RequestIdr` automático (verificado en vivo con `--source test` a `60.0 fps` y `PING RTT` `5.21–7.62 ms` en `docs/benchmarks/wifi-vs-usb.md`; falta validación visual con `--source native` y pantalla desbloqueada).
+  - **Fase 2 (transporte UDP cifrado + FEC):** TCP+TLS dedicado a control (`HELLO`, `CONFIG`, `INPUT`, `Feedback`, `UdpSetup`, `RequestIdr`) y `VIDEO` por UDP cifrado (`AES-128-GCM` con `ring` / `Cipher`) fragmentado por MTU con `XOR-FEC`, recuperación ante pérdida y `RequestIdr` automático (verificado en vivo con `--source test` a `60.0 fps` y `PING RTT` `5.21–7.62 ms` en `docs/es/benchmarks/wifi-vs-usb.md`; falta validación visual con `--source native` y pantalla desbloqueada).
 - [ ] *(Opcional)* Revisar micro-tirones residuales en WiFi si persisten tras pasar NVENC a IDR bajo demanda (`gop-size=-1`).
 
 ## F7. Empaquetado y distribución
@@ -101,7 +101,7 @@ Orden sugerido (la versión, el changelog y la web van al final).
 - [x] **Licencia y archivo `LICENSE`:** elegida **GPL-3.0-or-later** (Slint por su opción GPL-3.0; GStreamer LGPL). Añadidos `LICENSE` y `THIRD_PARTY_LICENSES.md` (crates de `Cargo.lock`, textos deduplicados + componentes no-Cargo). *Pendiente al empaquetar (F7):* incluir textos/oferta de código fuente de GStreamer, licencia de MttVDD y de `adb` en los instaladores; mencionar la licencia en README y About; añadir licencias de AndroidX/Compose al APK si se desea (Apache-2.0).
 - [x] **Rebranding:** eliminado el énfasis en «baja latencia» de textos, subtítulos y descripciones en host Slint (`gui.rs`) y Android (`strings.xml` / `values-es`).
 - [x] **Corregir labels que mencionan solo USB:** actualizados `window_title`, `subtitle` y `onboarding_steps` en `gui.rs` (ES/EN) para reflejar «Pantalla secundaria» y uso tanto por USB como por WiFi.
-- [ ] **README completo:** descripción, capturas, características, requisitos, instalación (Linux/Windows/Android), uso USB y WiFi, compatibilidad, compilación, **sección de licencia (GPL-3.0-or-later, enlace a `LICENSE` y `THIRD_PARTY_LICENSES.md`)** y créditos.
+- [x] **README y documentación bilingüe:** descripción, capturas limpias del host y Android (`assets/screenshot-host.png`, `assets/screenshot-android.png`), características, requisitos, instalación (Linux/Windows/Android), uso USB y WiFi, compatibilidad, compilación, **sección de licencia (GPL-3.0-or-later, enlace a `LICENSE` y `THIRD_PARTY_LICENSES.md`)** y créditos en `README.md` (inglés) y `README.es.md` (español), más documentación separada en `docs/en/` y `docs/es/` (`setup.md`, `protocol.md`, `benchmarks/*`) sin residuos de fases.
 - [x] **Licencia en las pantallas Acerca de:** añadido «GPL-3.0-or-later (LICENSE · THIRD_PARTY_LICENSES.md)» en el panel Acerca de del host Slint (`gui.rs`, ES/EN) y en `SettingsActivity` (`strings.xml`, ES/EN) de Android. *(Pendiente opcional: incluir textos Apache-2.0 de AndroidX/Compose dentro del APK si se distribuye por separado).*
 - [ ] **Al final de todo:** bump de versión a `1.0.0` (`host/app/Cargo.toml`, `android/app/build.gradle.kts` con `versionCode`, etc.).
 - [ ] **Al final de todo:** actualizar `CHANGELOG.md` con la versión `1.0.0`.

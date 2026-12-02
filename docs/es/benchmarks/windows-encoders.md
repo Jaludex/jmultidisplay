@@ -1,3 +1,5 @@
+[English](../../en/benchmarks/windows-encoders.md) | **Español**
+
 # Benchmark de codificadores H.264 en Windows 11
 
 Registro de rendimiento de los codificadores disponibles en el entorno Windows 11 con transmisión USB en vivo hacia la tablet cliente.
@@ -11,8 +13,8 @@ Registro de rendimiento de los codificadores disponibles en el entorno Windows 1
 - **GStreamer:** 1.28.9 MSVC (`x86_64`)
 - **Binario probado:** `host/target/debug/jmultidisplay-host.exe`
 - **Parámetros:** `--cli --source test --mode quality --encoder <enc>` (`1736x1088 @ 60 fps`, bitrate objetivo `20000 kbps`)
-- **Cliente Android:** Amazon Fire HD 10 (`KFMAWI`, `G0011J061032072C`, `OMX.MTK.VIDEO.DECODER.AVC`, `HELLO 1920x1200 @ 59.80 Hz`, `dec_max=1920x1088`)
-- **Ventana de muestreo:** ~10.0 s de transmisión activa por codificador (`videotestsrc pattern=ball`, porque la shell de automatización corre en escritorio aislado `WinSta0\exebox-...`).
+- **Cliente Android:** Amazon Fire HD 10 (`OMX.MTK.VIDEO.DECODER.AVC`, `HELLO 1920x1200 @ 59.80 Hz`, `dec_max=1920x1088`)
+- **Ventana de muestreo:** ~10.0 s de transmisión activa por codificador (`videotestsrc pattern=ball`).
 
 > **Nota metodológica:** La medición de CPU incluye la generación sintética de `videotestsrc` (en formato `NV12` para HW y `I420` para `openh264enc`) además de la codificación.
 
@@ -33,10 +35,10 @@ Registro de rendimiento de los codificadores disponibles en el entorno Windows 1
    - Mantiene ~60 fps sin relleno innecesario en escenas estáticas/simples y sin errores en `stderr`.
 2. **`qsvh264enc` (`qsv`):**
    - Pipeline: `rate-control=cbr bitrate=20000 gop-size=60 b-frames=0 low-latency=true`
-   - Sostiene ~60 fps reales, pero `rate-control=cbr` rellena el flujo hasta `~20 Mbps` efectivos incluso con poca entropía, elevando ligeramente el jitter de `PING RTT` (`23.58–38.12 ms` en varios intervalos). A futuro conviene evaluar `vbr` con `max-bitrate` si se usa QSV sobre WiFi (F6).
+   - Sostiene ~60 fps reales, pero `rate-control=cbr` rellena el flujo hasta `~20 Mbps` efectivos incluso con poca entropía, elevando ligeramente el jitter de `PING RTT` (`23.58–38.12 ms` en varios intervalos). A futuro conviene evaluar `vbr` con `max-bitrate` si se usa QSV sobre WiFi.
 3. **`mfh264enc` (`mf`):**
    - Pipeline: `bitrate=20000 low-latency=true gop-size=60 bframes=0`
    - En este equipo Windows se resolvió como `Media Foundation Intel® Quick Sync Video H.264 Encoder MFT`. Obtuvo el `PING RTT` más uniforme de los cuatro (`4.12–9.16 ms`), bajo uso de CPU (`3.3%` total) y ~60 fps constantes sin padding excesivo de bitrate.
 4. **`openh264enc` (`openh264`):**
    - Pipeline: `usage-type=screen complexity=low rate-control=bitrate bitrate=20000000 gop-size=60 enable-frame-skip=false ! video/x-h264,profile=constrained-baseline`
-   - En `1736x1088` (`quality`) alcanza ~90% de un hilo lógico y los FPS caen a `38.7–52.0 fps` hacia el final de la ventana. Adecuado únicamente como respaldo o en modos `balanced` (`900p`) / `performance` (`720p`).
+   - En `1736x1088` (`quality`) alcanza ~90% de un hilo lógico (antes del ajuste multihilo aplicado posteriormente en `main.rs`) y los FPS caen a `38.7–52.0 fps` hacia el final de la ventana. Adecuado como respaldo o en modos `balanced` (`900p`) / `performance` (`720p`).
