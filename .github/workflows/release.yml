@@ -51,7 +51,7 @@ jobs:
     name: Build Windows (MSI & portable)
     runs-on: windows-latest
     env:
-      GST_VER: "1.26.2"
+      GST_VER: "1.28.9"
     steps:
       - uses: actions/checkout@v4
 
@@ -73,13 +73,11 @@ jobs:
         shell: pwsh
         run: |
           $ver = $env:GST_VER
-          $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$ver/msvc"
-          foreach ($pkg in @("gstreamer-1.0-msvc-x86_64-$ver.msi", "gstreamer-1.0-devel-msvc-x86_64-$ver.msi")) {
-            $msi = "$env:TEMP\$pkg"
-            Invoke-WebRequest -Uri "$base/$pkg" -OutFile $msi
-            $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn ADDLOCAL=ALL INSTALLDIR=C:\gstreamer" -Wait -PassThru
-            if ($p.ExitCode -ne 0) { throw "msiexec failed for $pkg with exit code $($p.ExitCode)" }
-          }
+          $exe = "$env:TEMP\gstreamer-1.0-msvc-x86_64-$ver.exe"
+          Invoke-WebRequest -Uri "https://gstreamer.freedesktop.org/data/pkg/windows/$ver/msvc/gstreamer-1.0-msvc-x86_64-$ver.exe" -OutFile $exe
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TYPE=full /DIR="C:\gstreamer\1.0\msvc_x86_64"' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "GStreamer installer failed with exit code $($p.ExitCode)" }
+          if (-not (Test-Path "C:\gstreamer\1.0\msvc_x86_64\bin\pkg-config.exe")) { throw "pkg-config.exe not found after GStreamer install" }
 
       - name: Configure GStreamer environment
         shell: pwsh
