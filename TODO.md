@@ -103,8 +103,8 @@ Orden sugerido (la versión, el changelog y la web van al final).
 - [x] **Corregir labels que mencionan solo USB:** actualizados `window_title`, `subtitle` y `onboarding_steps` en `gui.rs` (ES/EN) para reflejar «Pantalla secundaria» y uso tanto por USB como por WiFi.
 - [x] **README y documentación bilingüe:** descripción, capturas limpias del host y Android (`assets/screenshot-host.png`, `assets/screenshot-android.png`), características, requisitos, instalación (Linux/Windows/Android), uso USB y WiFi, compatibilidad, compilación, **sección de licencia (GPL-3.0-or-later, enlace a `LICENSE` y `THIRD_PARTY_LICENSES.md`)** y créditos en `README.md` (inglés) y `README.es.md` (español), más documentación separada en `docs/en/` y `docs/es/` (`setup.md`, `protocol.md`, `benchmarks/*`) sin residuos de fases.
 - [x] **Licencia en las pantallas Acerca de:** añadido «GPL-3.0-or-later (LICENSE · THIRD_PARTY_LICENSES.md)» en el panel Acerca de del host Slint (`gui.rs`, ES/EN) y en `SettingsActivity` (`strings.xml`, ES/EN) de Android. *(Pendiente opcional: incluir textos Apache-2.0 de AndroidX/Compose dentro del APK si se distribuye por separado).*
-- [ ] **Al final de todo:** bump de versión a `1.0.0` (`host/app/Cargo.toml`, `android/app/build.gradle.kts` con `versionCode`, etc.).
-- [ ] **Al final de todo:** actualizar `CHANGELOG.md` con la versión `1.0.0`.
+- [x] **Al final de todo:** bump de versión a `1.0.0` (`host/app/Cargo.toml`, `host/protocol/Cargo.toml`, `host/Cargo.lock`, `android/app/build.gradle.kts` con `versionCode = 2`, `packaging/linux/jmultidisplay.spec`).
+- [x] **Al final de todo:** actualizar `CHANGELOG.md` con la versión `1.0.0` (entrada única `Initial release`).
 - [ ] **Al final de todo:** crear la web del proyecto (landing con descripción, descargas, guía rápida y créditos/licencia).
 
 ## Estado actual tras validación en Linux y Windows (`develop`)
@@ -129,5 +129,5 @@ Orden sugerido (la versión, el changelog y la web van al final).
 
 ### Siguientes pasos
 
-1. **F8 (cierre 1.0.0):** `README.md` completo, bump de versión a `1.0.0`, `CHANGELOG.md` y web del proyecto.
+1. **F8 (cierre 1.0.0):** crear la web del proyecto (landing) y publicar el tag `v1.0.0` tras el merge a `main`.
 2. **Pruebas opcionales pendientes en vivo:** X11 (`xrandr`/`evdi`), GNOME Wayland, Hyprland/Sway, VA-API/QuickSync Linux y AMD AMF / QuickSync Windows con captura real.
