@@ -105,7 +105,7 @@ Orden sugerido (la versión, el changelog y la web van al final).
 - [x] **Licencia en las pantallas Acerca de:** añadido «GPL-3.0-or-later (LICENSE · THIRD_PARTY_LICENSES.md)» en el panel Acerca de del host Slint (`gui.rs`, ES/EN) y en `SettingsActivity` (`strings.xml`, ES/EN) de Android. *(Pendiente opcional: incluir textos Apache-2.0 de AndroidX/Compose dentro del APK si se distribuye por separado).*
 - [x] **Al final de todo:** bump de versión a `1.0.0` (`host/app/Cargo.toml`, `host/protocol/Cargo.toml`, `host/Cargo.lock`, `android/app/build.gradle.kts` con `versionCode = 2`, `packaging/linux/jmultidisplay.spec`).
 - [x] **Al final de todo:** actualizar `CHANGELOG.md` con la versión `1.0.0` (entrada única `Initial release`).
-- [ ] **Al final de todo:** crear la web del proyecto (landing con descripción, descargas, guía rápida y créditos/licencia).
+- [x] **Al final de todo:** crear la web del proyecto (`site/index.html`, `site/styles.css` + `.github/workflows/pages.yml` para GitHub Pages, bilingüe `EN`/`ES` y accesible).
 
 ## Estado actual tras validación en Linux y Windows (`develop`)
 
@@ -129,5 +129,5 @@ Orden sugerido (la versión, el changelog y la web van al final).
 
 ### Siguientes pasos
 
-1. **F8 (cierre 1.0.0):** crear la web del proyecto (landing) y publicar el tag `v1.0.0` tras el merge a `main`.
+1. **F8 (cierre 1.0.0):** merge a `main`, activar GitHub Pages (Source: GitHub Actions) y publicar el tag `v1.0.0`.
 2. **Pruebas opcionales pendientes en vivo:** X11 (`xrandr`/`evdi`), GNOME Wayland, Hyprland/Sway, VA-API/QuickSync Linux y AMD AMF / QuickSync Windows con captura real.

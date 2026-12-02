@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JMultiDisplay — Secondary Display &amp; Multitouch for Android</title>
+  <meta name="description" content="Turn an Android phone or tablet into a secondary virtual display with multitouch input for Linux and Windows over USB or encrypted local WiFi." />
+  <link rel="icon" type="image/svg+xml" href="assets/logo-adaptive.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#">
+        <img src="assets/logo-adaptive.svg" alt="" width="32" height="32" />
+        <span>JMultiDisplay</span>
+      </a>
+      <nav class="nav-actions" aria-label="Main navigation">
+        <a class="nav-link" href="#download" data-i18n="navDownload">Download</a>
+        <a class="nav-link" href="#features" data-i18n="navFeatures">Features</a>
+        <a class="nav-link" href="#quickstart" data-i18n="navQuickstart">Quick Start</a>
+        <div class="lang-toggle" role="group" aria-label="Language selector">
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang="es" aria-pressed="false">ES</button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="container">
+        <span class="hero-badge" data-i18n="badge">v1.0.0 · GPL-3.0-or-later</span>
+        <h1 data-i18n="heroTitle">Your Android device as a secondary PC display</h1>
+        <p class="hero-subtitle" data-i18n="heroSubtitle">
+          Extend Linux or Windows desktops onto an Android phone or tablet with native multitouch over USB or encrypted local WiFi.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="ctaDownload">Download latest release</a>
+          <a class="btn btn-secondary" href="https://github.com/Jaludex/jmultidisplay" data-i18n="ctaGithub">View on GitHub</a>
+        </div>
+        <div class="screenshots">
+          <figure class="shot-frame">
+            <img src="assets/screenshot-host.png" alt="JMultiDisplay desktop host GUI" width="490" height="320" />
+          </figure>
+          <figure class="shot-frame">
+            <img src="assets/screenshot-android.png" alt="JMultiDisplay Android initial screen" width="200" height="320" />
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="section">
+      <div class="container">
+        <h2 class="section-title" data-i18n="dlTitle">Download</h2>
+        <p class="section-lead" data-i18n="dlLead">Prebuilt installers and portable packages are published on GitHub Releases.</p>
+        <div class="grid-3">
+          <article class="card">
+            <h3>Windows 10 / 11 (x64)</h3>
+            <p data-i18n="winDesc">Single .msi installer (includes MttVDD, minimal GStreamer runtime, and adb) or standalone portable .zip via JMultiDisplay.cmd.</p>
+            <div class="card-actions">
+              <a href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="getMsiZip">Download .msi / .zip</a>
+              <a class="doc-setup" data-section="win" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#windows-1011-rust-host" data-i18n="setupGuide">Setup guide</a>
+            </div>
+          </article>
+          <article class="card">
+            <h3>Linux (x86_64)</h3>
+            <p data-i18n="linuxDesc">RPM package (with .desktop launcher, icons, and udev rule for /dev/uinput) or portable .tar.gz archive.</p>
+            <div class="card-actions">
+              <a href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="getRpmTar">Download .rpm / .tar.gz</a>
+              <a class="doc-setup" data-section="linux" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#linux-rust-host" data-i18n="setupGuide">Setup guide</a>
+            </div>
+          </article>
+          <article class="card">
+            <h3>Android 8.0+ (API 26+)</h3>
+            <p data-i18n="androidDesc">Signed release APK with hardware MediaCodec decoding, USB &amp; WiFi pairing screens, and Jetpack Compose settings.</p>
+            <div class="card-actions">
+              <a href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="getApk">Download .apk</a>
+              <a class="doc-setup" data-section="android" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#android-kotlin--jetpack-compose-client" data-i18n="setupGuide">Setup guide</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <h2 class="section-title" data-i18n="featTitle">Features</h2>
+        <p class="section-lead" data-i18n="featLead">Built in Rust, Slint, GStreamer, and Kotlin without cloud dependencies.</p>
+        <div class="grid-2">
+          <article class="card">
+            <h3 data-i18n="f1Title">Native virtual monitors</h3>
+            <p data-i18n="f1Desc">Creates virtual displays via xdg-desktop-portal (KDE/GNOME Wayland), krfb fallback, X11/wlroots on Linux, and MttVDD + DXGI on Windows with gapless positioning.</p>
+          </article>
+          <article class="card">
+            <h3 data-i18n="f2Title">USB &amp; encrypted local WiFi</h3>
+            <p data-i18n="f2Desc">Use adb reverse over USB, or switch to LAN WiFi with mDNS discovery, PIN/QR pairing, TLS control, and AES-128-GCM UDP video with XOR-FEC recovery.</p>
+          </article>
+          <article class="card">
+            <h3 data-i18n="f3Title">Hardware H.264 &amp; HEVC</h3>
+            <p data-i18n="f3Desc">Auto-detects NVENC, QuickSync, AMF, Media Foundation, or VA-API (with multithreaded OpenH264 fallback) and negotiates device decoder limits.</p>
+          </article>
+          <article class="card">
+            <h3 data-i18n="f4Title">10-finger multitouch &amp; hot rotation</h3>
+            <p data-i18n="f4Desc">Forwards native multitouch (/dev/uinput on Linux, synthetic pointer on Windows) or pointer input, rotates without recreating the display, and saves per-device profiles.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section">
+      <div class="container">
+        <h2 class="section-title" data-i18n="qsTitle">Quick Start</h2>
+        <p class="section-lead" data-i18n="qsLead">Choose your connection method.</p>
+
+        <div class="tabs" role="tablist" aria-label="Connection methods">
+          <button id="tab-usb" type="button" class="tab-btn" role="tab" aria-selected="true" aria-controls="panel-usb" data-i18n="tabUsb">USB (ADB)</button>
+          <button id="tab-wifi" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-wifi" tabindex="-1" data-i18n="tabWifi">Local WiFi (LAN)</button>
+        </div>
+
+        <div id="panel-usb" class="tab-panel" role="tabpanel" aria-labelledby="tab-usb">
+          <ol class="steps-list">
+            <li data-i18n="usb1">Enable USB Debugging on your Android device (both apps include a built-in step-by-step guide).</li>
+            <li data-i18n="usb2">Connect the USB cable and accept the debugging authorization prompt on Android.</li>
+            <li data-i18n="usb3">Open JMultiDisplay on your PC, pick position/mode/codec, click Start streaming, and open JMultiDisplay on Android.</li>
+          </ol>
+        </div>
+
+        <div id="panel-wifi" class="tab-panel" role="tabpanel" aria-labelledby="tab-wifi" hidden>
+          <ol class="steps-list">
+            <li data-i18n="wifi1">Check Local WiFi (mDNS + TLS + PIN) on the desktop host and click Start streaming to display the pairing PIN.</li>
+            <li data-i18n="wifi2">Open JMultiDisplay on Android and tap Wireless connection to select the discovered host (or enter its IP/port).</li>
+            <li data-i18n="wifi3">Enter the PIN once to authenticate and start encrypted video streaming.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <span data-i18n="footerCopy">JMultiDisplay by Jaludex · Licensed under</span>
+        <a href="https://github.com/Jaludex/jmultidisplay/blob/main/LICENSE">GPL-3.0-or-later</a>
+      </div>
+      <div class="footer-links">
+        <a class="doc-readme" href="https://github.com/Jaludex/jmultidisplay/blob/main/README.md">README</a>
+        <a class="doc-proto" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/protocol.md" data-i18n="footerProto">Protocol</a>
+        <a href="https://github.com/Jaludex/jmultidisplay/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/Jaludex/jmultidisplay/blob/main/THIRD_PARTY_LICENSES.md" data-i18n="footerThird">Third-party licenses</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var i18n = {
+        en: {
+          skip: "Skip to content",
+          navDownload: "Download",
+          navFeatures: "Features",
+          navQuickstart: "Quick Start",
+          badge: "v1.0.0 · GPL-3.0-or-later",
+          heroTitle: "Your Android device as a secondary PC display",
+          heroSubtitle: "Extend Linux or Windows desktops onto an Android phone or tablet with native multitouch over USB or encrypted local WiFi.",
+          ctaDownload: "Download latest release",
+          ctaGithub: "View on GitHub",
+          dlTitle: "Download",
+          dlLead: "Prebuilt installers and portable packages are published on GitHub Releases.",
+          winDesc: "Single .msi installer (includes MttVDD, minimal GStreamer runtime, and adb) or standalone portable .zip via JMultiDisplay.cmd.",
+          linuxDesc: "RPM package (with .desktop launcher, icons, and udev rule for /dev/uinput) or portable .tar.gz archive.",
+          androidDesc: "Signed release APK with hardware MediaCodec decoding, USB & WiFi pairing screens, and Jetpack Compose settings.",
+          getMsiZip: "Download .msi / .zip",
+          getRpmTar: "Download .rpm / .tar.gz",
+          getApk: "Download .apk",
+          setupGuide: "Setup guide",
+          featTitle: "Features",
+          featLead: "Built in Rust, Slint, GStreamer, and Kotlin without cloud dependencies.",
+          f1Title: "Native virtual monitors",
+          f1Desc: "Creates virtual displays via xdg-desktop-portal (KDE/GNOME Wayland), krfb fallback, X11/wlroots on Linux, and MttVDD + DXGI on Windows with gapless positioning.",
+          f2Title: "USB & encrypted local WiFi",
+          f2Desc: "Use adb reverse over USB, or switch to LAN WiFi with mDNS discovery, PIN/QR pairing, TLS control, and AES-128-GCM UDP video with XOR-FEC recovery.",
+          f3Title: "Hardware H.264 & HEVC",
+          f3Desc: "Auto-detects NVENC, QuickSync, AMF, Media Foundation, or VA-API (with multithreaded OpenH264 fallback) and negotiates device decoder limits.",
+          f4Title: "10-finger multitouch & hot rotation",
+          f4Desc: "Forwards native multitouch (/dev/uinput on Linux, synthetic pointer on Windows) or pointer input, rotates without recreating the display, and saves per-device profiles.",
+          qsTitle: "Quick Start",
+          qsLead: "Choose your connection method.",
+          tabUsb: "USB (ADB)",
+          tabWifi: "Local WiFi (LAN)",
+          usb1: "Enable USB Debugging on your Android device (both apps include a built-in step-by-step guide).",
+          usb2: "Connect the USB cable and accept the debugging authorization prompt on Android.",
+          usb3: "Open JMultiDisplay on your PC, pick position/mode/codec, click Start streaming, and open JMultiDisplay on Android.",
+          wifi1: "Check Local WiFi (mDNS + TLS + PIN) on the desktop host and click Start streaming to display the pairing PIN.",
+          wifi2: "Open JMultiDisplay on Android and tap Wireless connection to select the discovered host (or enter its IP/port).",
+          wifi3: "Enter the PIN once to authenticate and start encrypted video streaming.",
+          footerCopy: "JMultiDisplay by Jaludex · Licensed under",
+          footerProto: "Protocol",
+          footerThird: "Third-party licenses"
+        },
+        es: {
+          skip: "Ir al contenido",
+          navDownload: "Descargas",
+          navFeatures: "Características",
+          navQuickstart: "Inicio rápido",
+          badge: "v1.0.0 · GPL-3.0-or-later",
+          heroTitle: "Tu dispositivo Android como pantalla secundaria del PC",
+          heroSubtitle: "Extiende el escritorio de Linux o Windows hacia un teléfono o tablet Android con multitáctil nativo por USB o WiFi local cifrado.",
+          ctaDownload: "Descargar última versión",
+          ctaGithub: "Ver en GitHub",
+          dlTitle: "Descargas",
+          dlLead: "Los instaladores y paquetes portables compilados se publican en GitHub Releases.",
+          winDesc: "Instalador único .msi (incluye MttVDD, runtime mínimo de GStreamer y adb) o .zip portable ejecutando JMultiDisplay.cmd.",
+          linuxDesc: "Paquete RPM (con lanzador .desktop, iconos y regla udev para /dev/uinput) o archivo portable .tar.gz.",
+          androidDesc: "APK firmado con decodificación HW MediaCodec, pantallas dedicadas USB/WiFi y ajustes en Jetpack Compose.",
+          getMsiZip: "Descargar .msi / .zip",
+          getRpmTar: "Descargar .rpm / .tar.gz",
+          getApk: "Descargar .apk",
+          setupGuide: "Guía de compilación",
+          featTitle: "Características",
+          featLead: "Desarrollado con Rust, Slint, GStreamer y Kotlin sin servicios en la nube.",
+          f1Title: "Monitores virtuales nativos",
+          f1Desc: "Crea pantallas virtuales vía xdg-desktop-portal (KDE/GNOME Wayland), respaldo krfb, X11/wlroots en Linux y MttVDD + DXGI en Windows sin huecos.",
+          f2Title: "USB y WiFi local cifrado",
+          f2Desc: "Usa adb reverse por cable USB o WiFi en LAN con mDNS, emparejamiento PIN/QR, control TLS y video UDP AES-128-GCM con recuperación XOR-FEC.",
+          f3Title: "H.264 y HEVC por hardware",
+          f3Desc: "Detecta NVENC, QuickSync, AMF, Media Foundation o VA-API (respaldo OpenH264 multihilo) y negocia los límites reales del decodificador Android.",
+          f4Title: "Multitáctil 10 dedos y rotación en caliente",
+          f4Desc: "Envía entrada táctil nativa (/dev/uinput en Linux, puntero sintético en Windows) o puntero, rota sin recrear el monitor y guarda perfiles por dispositivo.",
+          qsTitle: "Inicio rápido",
+          qsLead: "Elige tu método de conexión.",
+          tabUsb: "USB (ADB)",
+          tabWifi: "WiFi local (LAN)",
+          usb1: "Activa la Depuración USB en tu dispositivo Android (ambas apps incluyen una guía paso a paso).",
+          usb2: "Conecta el cable USB y acepta el aviso de autorización de depuración en Android.",
+          usb3: "Abre JMultiDisplay en tu PC, elige posición/modo/códec, pulsa Iniciar transmisión y abre JMultiDisplay en Android.",
+          wifi1: "Marca WiFi local (mDNS + TLS + PIN) en el host de escritorio y pulsa Iniciar transmisión para ver el PIN.",
+          wifi2: "Abre JMultiDisplay en Android, toca Conexión inalámbrica y selecciona el host detectado (o escribe su IP/puerto).",
+          wifi3: "Introduce el PIN una vez para autenticar y comenzar la transmisión cifrada." ,
+          footerCopy: "JMultiDisplay por Jaludex · Licencia",
+          footerProto: "Protocolo",
+          footerThird: "Licencias de terceros"
+        }
+      };
+
+      function setLang(lang) {
+        var dict = i18n[lang] || i18n.en;
+        document.documentElement.lang = lang;
+        document.querySelectorAll("[data-i18n]").forEach(function (el) {
+          var key = el.getAttribute("data-i18n");
+          if (dict[key]) el.textContent = dict[key];
+        });
+        document.querySelectorAll(".lang-btn").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-lang") === lang ? "true" : "false");
+        });
+        var hashes = {
+          en: { win: "windows-1011-rust-host", linux: "linux-rust-host", android: "android-kotlin--jetpack-compose-client" },
+          es: { win: "windows-1011-host-en-rust", linux: "linux-host-en-rust", android: "android-cliente-kotlin--jetpack-compose" }
+        };
+        var setupBase = "https://github.com/Jaludex/jmultidisplay/blob/main/docs/" + lang + "/setup.md";
+        document.querySelectorAll(".doc-setup").forEach(function (a) {
+          var sec = a.getAttribute("data-section");
+          var h = (hashes[lang] && hashes[lang][sec]) || "";
+          a.setAttribute("href", h ? setupBase + "#" + h : setupBase);
+        });
+        var readme = document.querySelector(".doc-readme");
+        if (readme) readme.setAttribute("href", "https://github.com/Jaludex/jmultidisplay/blob/main/" + (lang === "es" ? "README.es.md" : "README.md"));
+        var proto = document.querySelector(".doc-proto");
+        if (proto) proto.setAttribute("href", "https://github.com/Jaludex/jmultidisplay/blob/main/docs/" + lang + "/protocol.md");
+      }
+
+      document.querySelectorAll(".lang-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          setLang(btn.getAttribute("data-lang"));
+        });
+      });
+
+      var tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+      function activateTab(tab) {
+        tabs.forEach(function (t) {
+          var sel = t === tab;
+          t.setAttribute("aria-selected", sel ? "true" : "false");
+          t.setAttribute("tabindex", sel ? "0" : "-1");
+          var panel = document.getElementById(t.getAttribute("aria-controls"));
+          if (panel) panel.hidden = !sel;
+        });
+      }
+      tabs.forEach(function (t, idx) {
+        t.addEventListener("click", function () { activateTab(t); });
+        t.addEventListener("keydown", function (e) {
+          if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+            var next = tabs[(idx + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+            next.focus();
+            activateTab(next);
+          }
+        });
+      });
+
+      var initialLang = (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
+      setLang(initialLang);
+    })();
+  </script>
+</body>
+</html>
