@@ -128,11 +128,10 @@ impl FecDecoder {
             return None;
         }
         if !self.blocks.contains_key(&shard.block_id) {
-            if self.order.len() >= self.max_blocks {
-                if let Some(old) = self.order.pop_front() {
+            if self.order.len() >= self.max_blocks
+                && let Some(old) = self.order.pop_front() {
                     self.blocks.remove(&old);
                 }
-            }
             self.order.push_back(shard.block_id);
             self.blocks.insert(
                 shard.block_id,

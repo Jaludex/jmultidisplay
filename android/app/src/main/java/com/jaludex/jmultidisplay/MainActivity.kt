@@ -22,6 +22,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.BufferedInputStream
@@ -114,6 +115,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             holder.addCallback(this@MainActivity)
             setOnTouchListener { view, event -> handleTouch(view, event) }
         }
+        val logoView = ImageView(this).apply {
+            setImageResource(R.drawable.ic_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = getString(R.string.app_name)
+        }
         val titleView = TextView(this).apply {
             text = getString(R.string.app_name)
             setTextColor(0xFFF8FAFC.toInt())
@@ -182,6 +188,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 setStroke(dp(1), 0xFF334155.toInt())
             }
             setPadding(dp(24), dp(20), dp(24), dp(20))
+            addView(
+                logoView,
+                LinearLayout.LayoutParams(dp(56), dp(56)).apply { bottomMargin = dp(8) },
+            )
             addView(titleView)
             addView(
                 statusOverlay,
@@ -648,7 +658,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                                 break
                             }
                             val len = pkt.length
-                            if (len <= 12 + 16) continue
+                            if (pkt.address != s.inetAddress || len <= 12 + 16) continue
                             val plain = try {
                                 cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, rxBuf, 0, 12))
                                 cipher.doFinal(rxBuf, 12, len - 12)
@@ -760,8 +770,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                         FrameType.VIDEO -> {
                             if (frame.payload.isEmpty()) continue
                             videoFrames.incrementAndGet()
-                            // Por TCP/USB nunca descartamos P-frames: aplicamos backpressure limpia vía put().
-                            videoQueue.put(VideoAu(frame.ptsUs, frame.payload))
+                            // Por TCP/USB aplicamos backpressure sin bloquear indefinidamente si decodeThread termina.
+                            val au = VideoAu(frame.ptsUs, frame.payload)
+                            while (running && sessionAlive.get()) {
+                                if (videoQueue.offer(au, 200, TimeUnit.MILLISECONDS)) break
+                            }
                         }
                     }
                 }

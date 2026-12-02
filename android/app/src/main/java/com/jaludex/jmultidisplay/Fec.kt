@@ -29,7 +29,9 @@ data class FecShard(
             val dataShards = bb.short.toInt() and 0xFFFF
             val parityShards = bb.short.toInt() and 0xFFFF
             val total = dataShards + parityShards
-            if (dataShards <= 0 || parityShards <= 0 || shardIdx >= total) return null
+            if (dataShards <= 0 || dataShards > 512 || parityShards <= 0 || parityShards > 32 || shardIdx >= total) {
+                return null
+            }
             val data = ByteArray(buf.size - 10)
             bb.get(data)
             return FecShard(blockId, shardIdx, dataShards, parityShards, data)

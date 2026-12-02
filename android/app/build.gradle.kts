@@ -1,7 +1,24 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
+val releaseStorePath: String? =
+    keystoreProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("JMD_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val releaseStoreFile = releaseStorePath?.let { rootProject.file(it) }?.takeIf { it.isFile }
+val releaseStorePassword: String? =
+    keystoreProps.getProperty("storePassword") ?: System.getenv("JMD_KEYSTORE_PASSWORD")
+val releaseKeyAlias: String? =
+    keystoreProps.getProperty("keyAlias") ?: System.getenv("JMD_KEY_ALIAS")
+val releaseKeyPassword: String? =
+    keystoreProps.getProperty("keyPassword") ?: System.getenv("JMD_KEY_PASSWORD")
 
 android {
     namespace = "com.jaludex.jmultidisplay"
@@ -15,7 +32,30 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0-spike"
+        versionName = "0.1.0"
+    }
+
+    signingConfigs {
+        if (
+            releaseStoreFile != null &&
+            !releaseStorePassword.isNullOrEmpty() &&
+            !releaseKeyAlias.isNullOrEmpty() &&
+            !releaseKeyPassword.isNullOrEmpty()
+        ) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
     }
 
     buildFeatures {

@@ -124,11 +124,10 @@ impl ProfileStore {
     }
 
     pub fn save(&self) {
-        if let Some(path) = Self::default_path() {
-            if let Err(e) = self.save_to(&path) {
+        if let Some(path) = Self::default_path()
+            && let Err(e) = self.save_to(&path) {
                 eprintln!("Aviso: no se pudieron guardar perfiles en {}: {e}", path.display());
             }
-        }
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
@@ -137,7 +136,9 @@ impl ProfileStore {
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        fs::write(path, json)
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, path)
     }
 
     pub fn get(&self, serial: &str) -> Option<&DeviceProfile> {

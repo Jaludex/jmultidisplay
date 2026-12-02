@@ -349,11 +349,10 @@ where
     F: FnMut(EncoderChoice, VideoCodec) -> Result<ResolvedEncoder, String>,
 {
     let client_hevc = (hello.codec_flags & CODEC_FLAG_HEVC) != 0;
-    if client_hevc && matches!(codec_choice, CodecChoice::Auto | CodecChoice::Hevc) {
-        if let Ok(enc) = resolver(enc_choice, VideoCodec::Hevc) {
+    if client_hevc && matches!(codec_choice, CodecChoice::Auto | CodecChoice::Hevc)
+        && let Ok(enc) = resolver(enc_choice, VideoCodec::Hevc) {
             return Ok(enc);
         }
-    }
     resolver(enc_choice, VideoCodec::H264)
 }
 
@@ -488,6 +487,7 @@ fn apply_encoder_bitrate(enc_elem: &gst::Element, kind: EncoderKind, kbps: u32) 
 }
 
 const VMON_GRACE_PERIOD: Duration = Duration::from_secs(5);
+const MAX_CONCURRENT_CLIENTS: usize = 8;
 
 fn is_stopped(session_stop: &AtomicBool) -> bool {
     GLOBAL_STOP.load(Ordering::Relaxed) || session_stop.load(Ordering::Relaxed)
@@ -507,11 +507,10 @@ struct ActiveSlot {
 
 impl Drop for ActiveSlot {
     fn drop(&mut self) {
-        if let Ok(mut p) = self.pool.lock() {
-            p.active_count = p.active_count.saturating_sub(1);
-            if let Some(ref out) = self.output_name {
-                p.active_outputs.retain(|o| o != out);
-            }
+        let mut p = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+        p.active_count = p.active_count.saturating_sub(1);
+        if let Some(ref out) = self.output_name {
+            p.active_outputs.retain(|o| o != out);
         }
     }
 }
@@ -524,16 +523,16 @@ fn acquire_virtual_display(
     pos: DisplayPosition,
 ) -> Result<VirtualDisplay, String> {
     let (cached, exclude, single_client) = {
-        let mut p = pool.lock().unwrap();
+        let mut p = pool.lock().unwrap_or_else(|e| e.into_inner());
         let single = p.active_count <= 1;
         let cached = if single { p.cached_vmon.take() } else { None };
         let exclude = p.active_outputs.clone();
         (cached, exclude, single)
     };
 
-    if single_client {
-        if let Some((mut vm, _)) = cached {
-            if vm.is_alive() {
+    if single_client
+        && let Some((mut vm, _)) = cached
+            && vm.is_alive() {
                 if vm.size() == (width, height) && vm.position() == pos {
                     println!(
                         "Reutilizando monitor virtual activo: {}x{} (pw_serial={})",
@@ -543,7 +542,7 @@ fn acquire_virtual_display(
                     );
                     let name = vm.output_name().to_string();
                     slot.output_name = Some(name.clone());
-                    pool.lock().unwrap().active_outputs.push(name);
+                    pool.lock().unwrap_or_else(|e| e.into_inner()).active_outputs.push(name);
                     return Ok(vm);
                 }
                 if vm.reconfigure(width, height, pos).is_ok() {
@@ -556,12 +555,10 @@ fn acquire_virtual_display(
                     );
                     let name = vm.output_name().to_string();
                     slot.output_name = Some(name.clone());
-                    pool.lock().unwrap().active_outputs.push(name);
+                    pool.lock().unwrap_or_else(|e| e.into_inner()).active_outputs.push(name);
                     return Ok(vm);
                 }
             }
-        }
-    }
 
     let vm = VirtualDisplay::spawn(width, height, pos, &exclude)?;
     println!(
@@ -575,9 +572,11 @@ fn acquire_virtual_display(
     );
     let name = vm.output_name().to_string();
     slot.output_name = Some(name.clone());
-    pool.lock().unwrap().active_outputs.push(name);
+    pool.lock().unwrap_or_else(|e| e.into_inner()).active_outputs.push(name);
     Ok(vm)
 }
+
+type WifiAuthCtx = (Arc<rustls::ServerConfig>, String, Arc<Mutex<PinRateLimiter>>);
 
 #[allow(clippy::too_many_arguments)]
 fn handle_client(
@@ -588,7 +587,7 @@ fn handle_client(
     on_status: &StatusCallback,
     pool: &Arc<Mutex<ServerPool>>,
     slot: &mut ActiveSlot,
-    wifi_ctx: Option<&(Arc<rustls::ServerConfig>, String, Arc<Mutex<PinRateLimiter>>)>,
+    wifi_ctx: Option<&WifiAuthCtx>,
 ) -> Result<(), String> {
     // En Windows los sockets aceptados de un listener no-bloqueante heredan non-blocking.
     let _ = stream.set_nonblocking(false);
@@ -688,7 +687,7 @@ fn handle_client(
             cfg.position,
         )?),
         SourceMode::Test => {
-            pool.lock().unwrap().cached_vmon = None;
+            pool.lock().unwrap_or_else(|e| e.into_inner()).cached_vmon = None;
             None
         }
     };
@@ -849,10 +848,10 @@ fn handle_client(
                     }
                 }
                 FrameType::Feedback => {
-                    if cfg.wifi_mode && cfg.bitrate_override.is_none() {
-                        if let Ok(fb) = FeedbackPayload::decode(&p) {
-                            if let Some(new_kbps) = aimd.update(fb.rtt_us, fb.loss_permille) {
-                                if let Some(ref elem) = enc_elem {
+                    if cfg.wifi_mode && cfg.bitrate_override.is_none()
+                        && let Ok(fb) = FeedbackPayload::decode(&p)
+                            && let Some(new_kbps) = aimd.update(fb.rtt_us, fb.loss_permille)
+                                && let Some(ref elem) = enc_elem {
                                     apply_encoder_bitrate(elem, enc.kind, new_kbps);
                                     println!(
                                         "AIMD WiFi bitrate -> {} kbps (rtt={:.1} ms, loss={}‰)",
@@ -861,19 +860,14 @@ fn handle_client(
                                         fb.loss_permille
                                     );
                                 }
-                            }
-                        }
-                    }
                 }
-                FrameType::RequestIdr => {
-                    if last_idr.elapsed() >= Duration::from_millis(250) {
-                        let kf = gst::event::CustomUpstream::new(
-                            gst::Structure::new_empty("GstForceKeyUnit"),
-                        );
-                        let _ = sink.send_event(kf);
-                        println!("RX: RequestIdr -> GstForceKeyUnit");
-                        last_idr = Instant::now();
-                    }
+                FrameType::RequestIdr if last_idr.elapsed() >= Duration::from_millis(250) => {
+                    let kf = gst::event::CustomUpstream::new(
+                        gst::Structure::new_empty("GstForceKeyUnit"),
+                    );
+                    let _ = sink.send_event(kf);
+                    println!("RX: RequestIdr -> GstForceKeyUnit");
+                    last_idr = Instant::now();
                 }
                 _ => {}
             },
@@ -890,10 +884,10 @@ fn handle_client(
     let _ = pipeline.set_state(gst::State::Null);
 
     // Mantiene el monitor virtual vivo unos segundos si no quedan más clientes activos.
-    if !is_stopped(session_stop) {
-        if let Some(mut vm) = vmon.take() {
-            if vm.is_alive() {
-                let mut p = pool.lock().unwrap();
+    if !is_stopped(session_stop)
+        && let Some(mut vm) = vmon.take()
+            && vm.is_alive() {
+                let mut p = pool.lock().unwrap_or_else(|e| e.into_inner());
                 if p.active_count <= 1 {
                     if let Some(ref out) = slot.output_name {
                         p.active_outputs.retain(|o| o != out);
@@ -902,8 +896,6 @@ fn handle_client(
                     p.cached_vmon = Some((vm, Instant::now()));
                 }
             }
-        }
-    }
     Ok(())
 }
 
@@ -953,15 +945,13 @@ pub fn run_server(
 
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = TcpListener::bind(&addr).map_err(|e| format!("No se pudo escuchar en {addr}: {e}"))?;
-    if !cfg.wifi_mode {
-        if let Ok(local) = listener.local_addr() {
-            if !local.ip().is_loopback() {
+    if !cfg.wifi_mode
+        && let Ok(local) = listener.local_addr()
+            && !local.ip().is_loopback() {
                 eprintln!(
                     "ADVERTENCIA DE SEGURIDAD: escuchando en interfaz no-loopback ({local}) sin TLS ni autenticación."
                 );
             }
-        }
-    }
     let _ = listener.set_nonblocking(true);
     println!(
         "Escuchando TCP{} en {addr} (modo={}, encoder={}, codec={:?})",
@@ -979,8 +969,23 @@ pub fn run_server(
         workers.retain(|h| !h.is_finished());
         match listener.accept() {
             Ok((stream, peer)) => {
+                let reject = {
+                    let mut p = pool.lock().unwrap_or_else(|e| e.into_inner());
+                    if p.active_count >= MAX_CONCURRENT_CLIENTS {
+                        true
+                    } else {
+                        p.active_count += 1;
+                        false
+                    }
+                };
+                if reject {
+                    eprintln!(
+                        "Conexión rechazada desde {peer}: límite de {MAX_CONCURRENT_CLIENTS} clientes concurrentes alcanzado"
+                    );
+                    drop(stream);
+                    continue;
+                }
                 println!("Cliente conectado desde {peer}");
-                pool.lock().unwrap().active_count += 1;
                 let cfg_c = cfg.clone();
                 let stop_c = Arc::clone(&session_stop);
                 let status_c = Arc::clone(&on_status);
@@ -1014,7 +1019,7 @@ pub fn run_server(
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
                 let expired = {
-                    let mut p = pool.lock().unwrap();
+                    let mut p = pool.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some((_, idle_since)) = &p.cached_vmon {
                         if idle_since.elapsed() >= VMON_GRACE_PERIOD {
                             p.cached_vmon = None;
@@ -1040,7 +1045,7 @@ pub fn run_server(
     for h in workers {
         let _ = h.join();
     }
-    pool.lock().unwrap().cached_vmon = None;
+    pool.lock().unwrap_or_else(|e| e.into_inner()).cached_vmon = None;
     on_status("Detenido", "0.0 fps | 0 kbps");
     println!("Host detenido limpiamente");
     Ok(())
