@@ -169,6 +169,7 @@ fn parse_args() -> Result<ParsedArgs, String> {
         };
         match flag.as_str() {
             "--cli" => force_cli = true,
+            "--gui" => force_cli = false,
             "--host" => {
                 cfg.host = next(&mut args, "--host")?;
                 force_cli = true;
@@ -272,7 +273,7 @@ fn parse_args() -> Result<ParsedArgs, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "Uso: jmultidisplay-host [--cli] [--wifi] [--pin <dígitos>] [--mode quality|balanced|performance] [--orientation auto|landscape|portrait] [--position right|left|top|bottom] [--input touch|pointer] [--encoder auto|nvenc|vaapi|qsv|amf|mf|openh264] [--codec auto|h264|hevc] [--bitrate <kbps>] [--source native|test] [--host 127.0.0.1] [--port 27183]"
+                    "Uso: jmultidisplay-host [--gui] [--cli] [--wifi] [--pin <dígitos>] [--mode quality|balanced|performance] [--orientation auto|landscape|portrait] [--position right|left|top|bottom] [--input touch|pointer] [--encoder auto|nvenc|vaapi|qsv|amf|mf|openh264] [--codec auto|h264|hevc] [--bitrate <kbps>] [--source native|test] [--host 127.0.0.1] [--port 27183]"
                 );
                 std::process::exit(0);
             }

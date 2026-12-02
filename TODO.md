@@ -87,9 +87,9 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 
 - [x] **Mejorar layout de la GUI de escritorio (Slint) y cliente Android (`JMultiDisplay`):** ventana Slint compactada a 2 columnas (`780x480` dentro de `ScrollView`), tarjeta de espera redondeada en `MainActivity`, `SettingsActivity` responsiva (2 columnas en tablet horizontal) y marca actualizada a `JMultiDisplay`.
 - [x] Linux: paquete RPM + regla `udev` (`99-jmultidisplay-uinput.rules` con `TAG+="uaccess"`) en `packaging/linux/` (`jmultidisplay.spec`, `build-rpm.sh` → `dist/linux/*.rpm`, verificado con `rpm -qlp`; pendiente Flatpak opcional y prueba de instalación real en otro equipo).
-- [ ] Windows: instalador MSI único sin pasos manuales para el usuario final (`packaging/windows/jmultidisplay.wxs` + `build-msi.ps1` + `vdd_settings.default.xml` listos para WiX v4/v5 con MttVDD + `pnputil`, claves `HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver`, runtime mínimo GStreamer MSVC y `adb.exe`; falta compilar y probar en Windows).
+- [x] Windows: instalador MSI único sin pasos manuales para el usuario final (`packaging/windows/jmultidisplay.wxs` + `build-msi.ps1` + `vdd_settings.default.xml` con WiX 7.0.1, MttVDD + `pnputil`, desinstalador `UninstallMttVddDriver`, claves `HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver`, runtime mínimo GStreamer MSVC, `adb.exe` y soporte `--gui` en `main.rs`; generado y validado `dist/windows/JMultiDisplay-0.1.0-x64.msi` en Windows 11).
 - [x] Android: APK firmado para distribución (`signingConfigs.release` en `android/app/build.gradle.kts`, `packaging/android/build-release.sh` → `dist/android/app-release.apk` verificado con `apksigner`).
-- [ ] **Versiones portables de escritorio:** empaquetar distribución portable sin instalador para Linux (`.tar.gz` / AppImage) y Windows (`.zip` portable con binario, `adb.exe`, runtime mínimo de GStreamer y licencias).
+- [x] **Versiones portables de escritorio:** empaquetado portable sin instalador para Windows (`packaging/windows/build-portable.ps1` → `dist/windows/JMultiDisplay-0.1.0-win-x64-portable.zip` verificado con `JMultiDisplay.cmd`, `adb.exe`, GStreamer mínimo, `mttvdd` opcional y licencias) y Linux (`packaging/linux/build-portable.sh` → `.tar.gz` con `jmultidisplay.sh`, `.desktop`, regla `udev`, iconos y licencias; pendiente ejecución en Linux/CI).
 - [ ] **CI/CD (GitHub Actions):** automatizar builds y releases multiplataforma (Linux, Windows MSI y Android APK firmado) al publicar tags tras las pruebas manuales.
 - [x] **Logos, créditos y metadatos de las aplicaciones:** logo fuente en `assets/logo-source.png`, iconos adaptativos con fondo blanco (`#FFFFFF`) y tarjeta Acerca de/créditos en Android (`MainActivity`, `SettingsActivity`), iconos `.ico`/bandeja/Slint + sección Acerca de en host (`host/app/assets/`, `build.rs`, `gui.rs`), e iconos `hicolor` + `.desktop` en `packaging/linux/`.
 
@@ -107,7 +107,7 @@ Orden sugerido (la versión, el changelog y la web van al final).
 - [ ] **Al final de todo:** actualizar `CHANGELOG.md` con la versión `1.0.0`.
 - [ ] **Al final de todo:** crear la web del proyecto (landing con descripción, descargas, guía rápida y créditos/licencia).
 
-## Estado actual tras F7 parcial, auditoría y validación en Linux (`develop`)
+## Estado actual tras validación en Linux y Windows (`develop`)
 
 - **Compilación, lint y auditoría (Linux):**
   - `cargo test --manifest-path host/Cargo.toml`: `24/24` (`13` en `jmultidisplay-host` + `11` en `protocol`) en verde.
@@ -116,29 +116,19 @@ Orden sugerido (la versión, el changelog y la web van al final).
   - `cargo build --release --manifest-path host/Cargo.toml`: verde (`host/target/release/jmultidisplay-host`).
   - `./gradlew test assembleDebug` y `./packaging/android/build-release.sh`: verdes; APK firmado generado en `dist/android/app-release.apk` (`CN=JMultiDisplay, O=Jaludex`, SHA-256 `cf5698ed20e8dcbb3bcc2276b9f428b3ba09656297c8da9acc0bd79ea6360e89`). Keystore local (`android/release.jks`, `android/keystore.properties`) excluido en `.gitignore`.
   - `./packaging/linux/build-rpm.sh`: verde (`dist/linux/jmultidisplay-0.1.0-1.fc44.x86_64.rpm`, con `.desktop`, regla `udev`, iconos `hicolor` PNG+SVG y licencias).
+- **Compilación y empaquetado (Windows 11, `x86_64-pc-windows-msvc`):**
+  - `cargo clippy --manifest-path host/Cargo.toml --all-targets -- -D warnings`: `0` warnings (corregidos 5 `clippy::collapsible-if` en `platform_windows.rs`).
+  - `cargo test --manifest-path host/Cargo.toml`: `25/25` (`14` en `jmultidisplay-host` + `11` en `protocol`) en verde.
+  - `cargo build --release --manifest-path host/Cargo.toml`: verde (`host/target/release/jmultidisplay-host.exe` con `winresource` + `jmultidisplay.ico` y soporte `--gui` en `main.rs`).
+  - `.\packaging\windows\build-msi.ps1`: verde (`dist/windows/JMultiDisplay-0.1.0-x64.msi` con WiX 7.0.1, validada instalación y apertura desde Menú Inicio).
+  - `.\packaging\windows\build-portable.ps1`: verde (`dist/windows/JMultiDisplay-0.1.0-win-x64-portable.zip`, `70.19 MB` verificado).
 - **Fixes clave recientes:**
   - **Táctil KDE Plasma 6:** `platform_linux.rs` detecta salidas virtuales del portal aunque omitan `"enabled"` en `kscreen-doctor -j`, enlazando `/dev/uinput` al `outputName` real (`Virtual-virtual-xdp-kde-...`) verificado en vivo con Fire HD 10.
   - **Seguridad y robustez:** PIN WiFi con `SystemRandom` multiplataforma, límite `MAX_CONCURRENT_CLIENTS = 8`, poda en `PinRateLimiter`, cifrado UDP in-place (`seal_in_place_separate_tag`), recuperación de `Mutex` envenenados, escritura atómica en `profiles.rs`; en Android: filtro de IP origen UDP, `offer` con timeout en TCP `VIDEO`, cota de shards en `Fec.kt`, dispatch al hilo principal en `WifiDiscovery` y prefijo `fp:` al seleccionar host mDNS.
+  - **Windows MSI / lanzador:** añadido `--gui` en `main.rs`, `UninstallMttVddDriver` (`pnputil /delete-driver`) y `SetDirectory` para `[WindowsVolume]VirtualDisplayDriver` en `jmultidisplay.wxs`, y `${PluginSrc}:` en `build-msi.ps1`.
 
-### Handoff para continuar en Windows
+### Siguientes pasos
 
-1. **Sincronizar repo y prerrequisitos:** `git pull origin develop`. Verificar Rust MSVC (`x86_64-pc-windows-msvc`), GStreamer MSVC (`GSTREAMER_1_0_ROOT_MSVC_X86_64`), `adb.exe`, driver MttVDD firmado (`C:\VirtualDisplayDriver`) y WiX Toolset v4/v5:
-   ```powershell
-   dotnet tool install --global wix
-   wix extension add WixToolset.Util.wixext
-   ```
-2. **Validar compilación, tests y recursos Windows** (aún no validados en target Windows):
-   ```powershell
-   cargo test --manifest-path host/Cargo.toml
-   cargo clippy --manifest-path host/Cargo.toml --all-targets -- -D warnings
-   cargo build --release --manifest-path host/Cargo.toml
-   ```
-   Confirmar que `host/app/build.rs` (`winresource` + `assets/jmultidisplay.ico`) y `spawn_windows_tray` (`assets/tray-32.rgba`) compilan sin errores y el icono se ve bien en ejecutable, ventana Slint y bandeja.
-3. **Generar y probar el MSI único:**
-   ```powershell
-   .\packaging\windows\build-msi.ps1 -GStreamerRoot "$env:GSTREAMER_1_0_ROOT_MSVC_X86_64" -AdbDir "<ruta-platform-tools>" -MttVddDir "C:\VirtualDisplayDriver"
-   ```
-   Salida esperada: `dist\windows\JMultiDisplay-0.1.0-x64.msi`. Instalar en una máquina/sesión limpia y verificar MttVDD (`pnputil`), registro `HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver`, arranque desde Menú Inicio (`--gui`) y conexión con la tablet.
-4. **Siguientes pasos abiertos tras validar Windows:**
-   - Completar portables de escritorio (`.tar.gz`/AppImage Linux + `.zip` Windows), workflows CI/CD en GitHub Actions y resto de **F8** (`README.md`, bump `1.0.0`, `CHANGELOG.md` y web).
-   - Probar en vivo X11 (`xrandr`/`evdi`), GNOME Wayland, Hyprland/Sway, VA-API/QuickSync Linux y AMD AMF / QuickSync Windows con captura real.
+1. **CI/CD (GitHub Actions):** automatizar tests/clippy/builds multiplataforma y publicación de artefactos (Linux `.rpm`/`.tar.gz`, Windows `.msi`/`.zip` y Android `.apk`).
+2. **F8 (cierre 1.0.0):** `README.md` completo, bump de versión a `1.0.0`, `CHANGELOG.md` y web del proyecto.
+3. **Pruebas opcionales pendientes en vivo:** X11 (`xrandr`/`evdi`), GNOME Wayland, Hyprland/Sway, VA-API/QuickSync Linux y AMD AMF / QuickSync Windows con captura real.

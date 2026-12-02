@@ -100,7 +100,7 @@ foreach ($p in $WantedPlugins) {
     if (Test-Path $src) {
         Copy-Item $src $PluginDst
     } else {
-        Write-Warning "Plugin opcional no encontrado en $PluginSrc: $p"
+        Write-Warning "Plugin opcional no encontrado en ${PluginSrc}: $p"
     }
 }
 

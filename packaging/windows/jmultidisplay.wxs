@@ -25,9 +25,10 @@
       </Directory>
     </StandardDirectory>
 
-    <StandardDirectory Id="WindowsVolume">
+    <StandardDirectory Id="TARGETDIR">
       <Directory Id="VddRootFolder" Name="VirtualDisplayDriver" />
     </StandardDirectory>
+    <SetDirectory Id="VddRootFolder" Value="[WindowsVolume]VirtualDisplayDriver" />
 
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="ApplicationProgramsFolder" Name="JMultiDisplay" />
@@ -107,7 +108,21 @@
         Sequence="execute" />
     <CustomAction
         Id="InstallMttVddDriver"
-        BinaryRef="WixCA"
+        BinaryRef="Wix4UtilCA_X64"
+        DllEntry="WixQuietExec64"
+        Execute="deferred"
+        Return="ignore"
+        Impersonate="no" />
+
+    <!-- Desinstala el driver virtual MttVDD al desinstalar (omitido en actualizaciones) -->
+    <SetProperty
+        Id="UninstallMttVddDriver"
+        Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;$pnp = $env:SystemRoot + &apos;\System32\pnputil.exe&apos;; $out = (&amp; $pnp /enum-drivers) -join [char]10; foreach ($blk in ($out -split &apos;\r?\n\r?\n&apos;)) { if ($blk -imatch &apos;mttvdd\.inf&apos; -and $blk -imatch &apos;(oem\d+\.inf)&apos;) { &amp; $pnp /delete-driver $matches[1] /uninstall | Out-Null } }&quot;"
+        Before="UninstallMttVddDriver"
+        Sequence="execute" />
+    <CustomAction
+        Id="UninstallMttVddDriver"
+        BinaryRef="Wix4UtilCA_X64"
         DllEntry="WixQuietExec64"
         Execute="deferred"
         Return="ignore"
@@ -115,6 +130,7 @@
 
     <InstallExecuteSequence>
       <Custom Action="InstallMttVddDriver" After="InstallFiles" Condition="NOT Installed" />
+      <Custom Action="UninstallMttVddDriver" Before="RemoveFiles" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
     </InstallExecuteSequence>
 
     <Feature Id="ProductFeature" Title="JMultiDisplay" Level="1">
