@@ -1002,7 +1002,7 @@ fn find_adb_binary() -> PathBuf {
 }
 
 fn is_bundled_adb(adb_path: &std::path::Path, exe_path: &std::path::Path) -> bool {
-    let Some(exe_dir) = exe_path.parent() else {
+    let Some(exe_dir) = exe_path.parent().filter(|p| !p.as_os_str().is_empty()) else {
         return false;
     };
     let adb_canon = std::fs::canonicalize(adb_path).unwrap_or_else(|_| adb_path.to_path_buf());
@@ -1809,14 +1809,11 @@ mod tests {
 
     #[test]
     fn bundled_adb_detection_matches_only_install_tree() {
-        let exe = PathBuf::from(r"C:\Program Files\JMultiDisplay\jmultidisplay-host.exe");
-        assert!(is_bundled_adb(
-            &PathBuf::from(r"C:\Program Files\JMultiDisplay\adb\adb.exe"),
-            &exe
-        ));
-        assert!(!is_bundled_adb(
-            &PathBuf::from(r"C:\Android\Sdk\platform-tools\adb.exe"),
-            &exe
-        ));
+        let base = env::temp_dir().join("jmd_test_install");
+        let exe = base.join("jmultidisplay-host");
+        let bundled = base.join("adb").join("adb");
+        let external = env::temp_dir().join("android_sdk").join("platform-tools").join("adb");
+        assert!(is_bundled_adb(&bundled, &exe));
+        assert!(!is_bundled_adb(&external, &exe));
     }
 }
