@@ -2,19 +2,23 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+VERSION="$(awk -F'"' '/versionName =/{print $2; exit}' "$ROOT/android/app/build.gradle.kts")"
 OUTDIR="$ROOT/dist/android"
 APK_DIR="$ROOT/android/app/build/outputs/apk/release"
 
 mkdir -p "$OUTDIR"
 
-echo "==> Ejecutando tests y compilando APK release..."
+echo "==> Ejecutando tests y compilando APK release v${VERSION}..."
 (cd "$ROOT/android" && ./gradlew test assembleRelease)
 
 APK_PATH=""
+OUT_NAME=""
 if [ -f "$APK_DIR/app-release.apk" ]; then
     APK_PATH="$APK_DIR/app-release.apk"
+    OUT_NAME="JMultiDisplay-${VERSION}-android.apk"
 elif [ -f "$APK_DIR/app-release-unsigned.apk" ]; then
     APK_PATH="$APK_DIR/app-release-unsigned.apk"
+    OUT_NAME="JMultiDisplay-${VERSION}-android-unsigned.apk"
 fi
 
 if [ -z "$APK_PATH" ]; then
@@ -22,8 +26,8 @@ if [ -z "$APK_PATH" ]; then
     exit 1
 fi
 
-cp "$APK_PATH" "$OUTDIR/"
-echo "==> APK release copiado a: $OUTDIR/$(basename "$APK_PATH")"
+cp "$APK_PATH" "$OUTDIR/$OUT_NAME"
+echo "==> APK release copiado a: $OUTDIR/$OUT_NAME"
 
 if [[ "$APK_PATH" == *-unsigned.apk ]]; then
     cat <<'EOF'

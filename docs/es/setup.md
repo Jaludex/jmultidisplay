@@ -129,7 +129,7 @@ Para generar el APK de distribución (`dist/android/`):
 ./packaging/android/build-release.sh
 ```
 
-Si existe `android/keystore.properties` (ignorado en Git) o las variables `JMD_KEYSTORE_PATH`, `JMD_KEYSTORE_PASSWORD`, `JMD_KEY_ALIAS` y `JMD_KEY_PASSWORD`, el APK se firma automáticamente (`app-release.apk`); en caso contrario se genera `app-release-unsigned.apk`:
+Si existe `android/keystore.properties` (ignorado en Git) o las variables `JMD_KEYSTORE_PATH`, `JMD_KEYSTORE_PASSWORD`, `JMD_KEY_ALIAS` y `JMD_KEY_PASSWORD`, el APK se firma automáticamente (`JMultiDisplay-<version>-android.apk`); en caso contrario se genera `JMultiDisplay-<version>-android-unsigned.apk`:
 
 ```properties
 storeFile=release.jks

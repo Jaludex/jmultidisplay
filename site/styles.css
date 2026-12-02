@@ -1,16 +1,17 @@
 :root {
-  --bg: #101319;
-  --surface: #181c24;
-  --surface-alt: #141820;
-  --bezel: #0b0d12;
-  --border: #2a3242;
-  --border-active: #3b82f6;
+  --bg: #101216;
+  --surface: #181b21;
+  --surface-alt: #13161b;
+  --bezel: #0b0c10;
+  --border: #2a2f3a;
+  --border-active: #10b981;
   --text: #f3f4f6;
   --muted: #b4bcc8;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --green: #10b981;
-  --focus: #60a5fa;
+  --accent: #047857;
+  --accent-hover: #065f46;
+  --highlight: #6ee7b7;
+  --link: #6ee7b7;
+  --focus: #34d399;
   --radius: 14px;
   --max-w: 1120px;
   --font-display: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -47,7 +48,7 @@ h1, h2, h3 {
 }
 
 a {
-  color: #93c5fd;
+  color: var(--link);
   text-decoration: none;
 }
 
@@ -141,7 +142,7 @@ a:hover {
 }
 
 .github-btn:hover {
-  background: #222834;
+  background: #242934;
   text-decoration: none;
 }
 
@@ -179,9 +180,6 @@ a:hover {
   grid-template-columns: 1fr;
   gap: 1.5rem;
   align-items: stretch;
-  --stage-glow: 0;
-  --sx: 50%;
-  --sy: 50%;
 }
 
 @media (min-width: 880px) {
@@ -221,14 +219,14 @@ a:hover {
 .monitor-frame.is-active,
 .phone-frame.is-active {
   border-color: var(--border-active);
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.35), 0 16px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.4), 0 16px 40px rgba(0, 0, 0, 0.48);
 }
 
 .monitor-screen,
 .phone-screen {
   position: relative;
   background: var(--surface);
-  border: 1px solid #222938;
+  border: 1px solid #252833;
   border-radius: 10px;
   overflow: hidden;
 }
@@ -245,69 +243,36 @@ a:hover {
   pointer-events: none;
   opacity: var(--glow, 0);
   background: radial-gradient(
-    220px circle at var(--lx, -200px) var(--ly, -200px),
-    rgba(96, 165, 250, 0.16),
-    rgba(16, 185, 129, 0.06) 45%,
+    230px circle at var(--lx, -200px) var(--ly, -200px),
+    rgba(52, 211, 153, 0.16),
+    rgba(16, 185, 129, 0.08) 45%,
     transparent 75%
   );
   transition: opacity 180ms ease;
-}
-
-.device-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.55rem 0.9rem;
-  background: var(--surface-alt);
-  border-bottom: 1px solid var(--border);
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-
-.device-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #4b5563;
-  transition: background-color 180ms ease, box-shadow 180ms ease;
-}
-
-.is-active .status-dot {
-  background: var(--green);
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.75);
 }
 
 .phone-notch {
   width: 64px;
   height: 5px;
   border-radius: 999px;
-  background: #2a3242;
-  margin: 0 auto 8px;
+  background: #2a2f3a;
+  margin: 0 auto 10px;
 }
 
 .monitor-body {
-  padding: 2rem 1.75rem 2.15rem;
+  padding: 2.35rem 2rem;
   text-align: left;
 }
 
 .monitor-body h1 {
-  margin: 0 0 0.85rem;
+  margin: 0 0 0.9rem;
   font-size: clamp(1.85rem, 3.2vw, 2.55rem);
   line-height: 1.14;
   letter-spacing: -0.025em;
 }
 
 .hero-subtitle {
-  margin: 0 0 1.65rem;
+  margin: 0 0 1.75rem;
   max-width: 520px;
   color: var(--muted);
   font-size: 1.03rem;
@@ -334,7 +299,7 @@ a:hover {
 .monitor-neck {
   width: 64px;
   height: 22px;
-  background: linear-gradient(180deg, #161b24, #0d1016);
+  background: linear-gradient(180deg, #161820, #0d0f14);
   border-left: 1px solid var(--border);
   border-right: 1px solid var(--border);
 }
@@ -343,7 +308,7 @@ a:hover {
   width: 168px;
   height: 8px;
   border-radius: 999px;
-  background: #1d2330;
+  background: #1c202a;
   border: 1px solid var(--border);
 }
 
@@ -357,10 +322,7 @@ a:hover {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.45rem;
     padding: 0 0.15rem;
-    color: var(--muted);
-    font-size: 0.72rem;
     user-select: none;
   }
 
@@ -379,37 +341,46 @@ a:hover {
     width: 9px;
     height: 9px;
     border-radius: 50%;
-    background: var(--focus);
+    background: var(--highlight);
     transform: translate(-50%, -50%);
-    box-shadow: 0 0 10px rgba(96, 165, 250, 0.8);
+    box-shadow: 0 0 10px rgba(110, 231, 183, 0.85);
     transition: left 90ms linear;
   }
 }
 
 /* Phone Download List */
 .phone-body {
-  padding: 1rem;
+  padding: 1.1rem 1rem;
   display: grid;
-  gap: 0.65rem;
+  gap: 0.55rem;
 }
 
 .phone-heading {
   margin: 0 0 0.15rem;
-  font-size: 1rem;
+  font-size: 1.05rem;
+}
+
+.dl-group-label {
+  margin: 0.35rem 0 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--highlight);
 }
 
 .dl-item {
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 0.75rem 0.85rem;
+  padding: 0.7rem 0.85rem;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.3rem;
 }
 
 .dl-item:hover {
-  border-color: #3b4760;
+  border-color: #1f4d3d;
 }
 
 .dl-top {
@@ -420,18 +391,18 @@ a:hover {
 }
 
 .dl-top strong {
-  font-size: 0.94rem;
+  font-size: 0.93rem;
 }
 
 .dl-pkg {
   font-size: 0.78rem;
-  color: var(--green);
+  color: var(--highlight);
   font-weight: 600;
 }
 
 .dl-item p {
   margin: 0;
-  font-size: 0.83rem;
+  font-size: 0.82rem;
   color: var(--muted);
 }
 
@@ -475,7 +446,7 @@ a:hover {
 }
 
 .section-title {
-  margin: 0 0 0.4rem;
+  margin: 0 0 0.5rem;
   font-size: 1.5rem;
 }
 
@@ -487,19 +458,17 @@ a:hover {
 .screenshots {
   display: flex;
   flex-wrap: wrap;
-  align-items: stretch;
+  align-items: center;
   gap: 1.25rem;
+  margin-top: 1.15rem;
 }
 
 .shot-frame {
   margin: 0;
-  padding: 0.6rem;
+  padding: 0.55rem;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
 }
 
 .shot-frame img {
@@ -508,11 +477,6 @@ a:hover {
   height: auto;
   max-height: 330px;
   border-radius: 6px;
-}
-
-.shot-frame figcaption {
-  font-size: 0.84rem;
-  color: var(--muted);
 }
 
 .grid-2 {
