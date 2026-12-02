@@ -73,8 +73,9 @@ foreach ($f in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
     Copy-Item $src (Join-Path $Staging "adb")
 }
 
-# Driver MttVDD
+# Driver MttVDD + script de instalación/desinstalación de nodo raíz
 Copy-Item (Join-Path $MttVddDir "*") (Join-Path $Staging "mttvdd") -Recurse -Exclude "vdd_settings.xml"
+Copy-Item (Join-Path $PSScriptRoot "install-vdd.ps1") (Join-Path $Staging "mttvdd")
 
 # Runtime mínimo de GStreamer MSVC (DLLs core + plugins usados por jmultidisplay)
 Copy-Item (Join-Path $GStreamerRoot "bin\*.dll") (Join-Path $Staging "gstreamer\bin")

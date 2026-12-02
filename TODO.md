@@ -9,8 +9,8 @@ Estado de tareas pendientes para el lanzamiento `v1.0.0` y backlog post-1.0.0. E
 - [x] Instaladores y portables listos: Windows `.msi` + `.zip`, Linux `.rpm` + `.tar.gz`, Android `.apk`.
 - [x] CI/CD en GitHub Actions (`.github/workflows/ci.yml`, `release.yml`, `pages.yml`) y secrets de firma Android configurados.
 - [x] Documentación bilingüe (`README.md`, `README.es.md`, `docs/en/`, `docs/es/`), licencias (`LICENSE`, `THIRD_PARTY_LICENSES.md`), `CHANGELOG.md` y web en `site/`.
-- [ ] Merge final `develop` → `main` y activar **Settings → Pages → Source: GitHub Actions**.
-- [ ] Crear y publicar tag `v1.0.0` (`git tag -a v1.0.0 -m "Release v1.0.0" && git push origin v1.0.0`) y verificar los artefactos generados por `release.yml`.
+- [x] Merge final `develop` → `main` y activar **Settings → Pages → Source: GitHub Actions**.
+- [x] Crear y publicar tag `v1.0.0` (`git tag -a v1.0.0 -m "Release v1.0.0" && git push origin v1.0.0`) y verificar los artefactos generados por `release.yml`.
 
 ## Backlog opcional (post-1.0.0)
 

@@ -70,8 +70,8 @@ JMultiDisplay $Version - Edicion Portable (Windows x64)
 =========================================================
 1. Ejecuta JMultiDisplay.cmd para iniciar la aplicacion con ADB y GStreamer incluidos.
 2. Para crear pantallas virtuales en un PC sin MttVDD instalado:
-   - Abre una terminal como Administrador en esta carpeta y ejecuta:
-     pnputil /add-driver mttvdd\MttVDD.inf /install
+   - Abre PowerShell como Administrador en esta carpeta y ejecuta:
+     powershell -ExecutionPolicy Bypass -File mttvdd\install-vdd.ps1 -Action install -HostExe .\jmultidisplay-host.exe -VddDir .\mttvdd
    - Copia mttvdd\vdd_settings.default.xml a C:\VirtualDisplayDriver\vdd_settings.xml
 "@ | Set-Content -Encoding UTF8 (Join-Path $PortableRoot "README-PORTABLE.txt")
 
@@ -87,6 +87,7 @@ if ($MttVddDir -and (Test-Path (Join-Path $MttVddDir "MttVDD.inf"))) {
     $VddDst = Join-Path $PortableRoot "mttvdd"
     New-Item -ItemType Directory -Force -Path $VddDst | Out-Null
     Copy-Item (Join-Path $MttVddDir "*") $VddDst -Recurse -Exclude "vdd_settings.xml"
+    Copy-Item (Join-Path $PSScriptRoot "install-vdd.ps1") $VddDst
     Copy-Item (Join-Path $PSScriptRoot "vdd_settings.default.xml") $VddDst
 }
 
