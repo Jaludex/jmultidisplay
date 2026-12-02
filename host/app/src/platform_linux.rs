@@ -1934,6 +1934,41 @@ impl Drop for UinputPointer {
     }
 }
 
+fn autostart_desktop_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+    Some(base.join("autostart").join("jmultidisplay.desktop"))
+}
+
+pub fn is_autostart_enabled() -> bool {
+    autostart_desktop_path().is_some_and(|p| p.is_file())
+}
+
+pub fn set_autostart_enabled(enable: bool) -> Result<(), String> {
+    let path = autostart_desktop_path()
+        .ok_or_else(|| "no se pudo resolver el directorio ~/.config/autostart".to_string())?;
+    if enable {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("no se pudo crear {}: {e}", parent.display()))?;
+        }
+        let exe = std::env::current_exe()
+            .and_then(std::fs::canonicalize)
+            .map_err(|e| format!("no se pudo resolver el ejecutable actual: {e}"))?;
+        let escaped = exe.to_string_lossy().replace('"', "\\\"");
+        let content = format!(
+            "[Desktop Entry]\nType=Application\nName=JMultiDisplay\nExec=\"{escaped}\" --gui --minimized\nIcon=jmultidisplay\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+        );
+        std::fs::write(&path, content)
+            .map_err(|e| format!("no se pudo escribir {}: {e}", path.display()))?;
+    } else if path.exists() {
+        std::fs::remove_file(&path)
+            .map_err(|e| format!("no se pudo eliminar {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 #[allow(dead_code)]
 fn _path_unused(_: &Path) {}
 

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package
       Name="JMultiDisplay"
       Manufacturer="Jaludex"
@@ -11,6 +12,12 @@
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of JMultiDisplay is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <util:CloseApplication
+        Id="CloseJMultiDisplay"
+        Target="jmultidisplay-host.exe"
+        CloseMessage="yes"
+        TerminateProcess="1"
+        RebootPrompt="no" />
 
     <Icon Id="JmdIcon.ico" SourceFile="$(var.StagingDir)\jmultidisplay.ico" />
     <Property Id="ARPPRODUCTICON" Value="JmdIcon.ico" />
@@ -33,6 +40,8 @@
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="ApplicationProgramsFolder" Name="JMultiDisplay" />
     </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
 
     <ComponentGroup Id="MainComponents" Directory="INSTALLFOLDER">
       <Component Id="HostExeComponent" Guid="7E5D1A2B-1C34-4D56-9E78-0A1B2C3D4E5F">
@@ -77,13 +86,30 @@
             WorkingDirectory="INSTALLFOLDER"
             Icon="JmdIcon.ico" />
         <RemoveFolder Id="CleanProgramMenu" On="uninstall" />
+        <RemoveRegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="JMultiDisplay" />
         <RegistryValue Root="HKCU" Key="Software\Jaludex\JMultiDisplay" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="DesktopComponents" Directory="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="6B3F1E82-9A41-4C57-8D20-5E6F7A8B9C01">
+        <Shortcut
+            Id="ApplicationDesktopShortcut"
+            Name="JMultiDisplay"
+            Description="Secondary display and multitouch host for Android"
+            Target="[INSTALLFOLDER]jmultidisplay-host.exe"
+            Arguments="--gui"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="JmdIcon.ico" />
+        <RegistryValue Root="HKCU" Key="Software\Jaludex\JMultiDisplay" Name="desktop_shortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
     <ComponentGroup Id="VddConfigComponents" Directory="VddRootFolder">
       <Component Id="VddSettingsComponent" Guid="9C4B3A21-7D65-4E89-A012-3B4C5D6E7F80" NeverOverwrite="yes">
-        <File Id="VddSettingsXml" Source="$(var.StagingDir)\vdd_settings.xml" KeyPath="yes" />
+        <File Id="VddSettingsXml" Source="$(var.StagingDir)\vdd_settings.xml" KeyPath="yes">
+          <util:PermissionEx User="Users" GenericRead="yes" GenericWrite="yes" />
+        </File>
       </Component>
       <Component Id="VddRegistryComponent" Guid="4F8E2D10-3A45-4C67-B890-1D2E3F4A5B6C">
         <RegistryKey Root="HKLM" Key="SOFTWARE\MikeTheTech\VirtualDisplayDriver">
@@ -100,10 +126,10 @@
       <Files Directory="LicensesFolder" Include="$(var.StagingDir)\licenses\**" />
     </ComponentGroup>
 
-    <!-- Instala el driver virtual MttVDD firmado mediante pnputil con privilegios de sistema -->
+    <!-- Instala el certificado SignPath (si es válido), crea Root\MttVDD e instala MttVDD.inf -->
     <SetProperty
         Id="InstallMttVddDriver"
-        Value="&quot;[System64Folder]pnputil.exe&quot; /add-driver &quot;[INSTALLFOLDER]mttvdd\MttVDD.inf&quot; /install"
+        Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -ExecutionPolicy Bypass -NoProfile -NonInteractive -WindowStyle Hidden -File &quot;[INSTALLFOLDER]mttvdd\install-vdd.ps1&quot; -Action install -HostExe &quot;[INSTALLFOLDER]jmultidisplay-host.exe&quot; -VddDir &quot;[INSTALLFOLDER]mttvdd&quot;"
         Before="InstallMttVddDriver"
         Sequence="execute" />
     <CustomAction
@@ -114,10 +140,10 @@
         Return="ignore"
         Impersonate="no" />
 
-    <!-- Desinstala el driver virtual MttVDD al desinstalar (omitido en actualizaciones) -->
+    <!-- Elimina el nodo Root\MttVDD y el paquete MttVDD.inf del Driver Store al desinstalar -->
     <SetProperty
         Id="UninstallMttVddDriver"
-        Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;$pnp = $env:SystemRoot + &apos;\System32\pnputil.exe&apos;; $out = (&amp; $pnp /enum-drivers) -join [char]10; foreach ($blk in ($out -split &apos;\r?\n\r?\n&apos;)) { if ($blk -imatch &apos;mttvdd\.inf&apos; -and $blk -imatch &apos;(oem\d+\.inf)&apos;) { &amp; $pnp /delete-driver $matches[1] /uninstall | Out-Null } }&quot;"
+        Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -ExecutionPolicy Bypass -NoProfile -NonInteractive -WindowStyle Hidden -File &quot;[INSTALLFOLDER]mttvdd\install-vdd.ps1&quot; -Action uninstall -HostExe &quot;[INSTALLFOLDER]jmultidisplay-host.exe&quot; -VddDir &quot;[INSTALLFOLDER]mttvdd&quot;"
         Before="UninstallMttVddDriver"
         Sequence="execute" />
     <CustomAction
@@ -129,13 +155,14 @@
         Impersonate="no" />
 
     <InstallExecuteSequence>
-      <Custom Action="InstallMttVddDriver" After="InstallFiles" Condition="NOT Installed" />
+      <Custom Action="InstallMttVddDriver" After="InstallFiles" Condition='NOT REMOVE="ALL"' />
       <Custom Action="UninstallMttVddDriver" Before="RemoveFiles" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
     </InstallExecuteSequence>
 
     <Feature Id="ProductFeature" Title="JMultiDisplay" Level="1">
       <ComponentGroupRef Id="MainComponents" />
       <ComponentGroupRef Id="StartMenuComponents" />
+      <ComponentGroupRef Id="DesktopComponents" />
       <ComponentGroupRef Id="VddConfigComponents" />
       <ComponentGroupRef Id="BundledFiles" />
     </Feature>
