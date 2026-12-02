@@ -1,58 +1,26 @@
-# TODO — jmultidisplay
+# TODO — JMultiDisplay
 
-Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar aquí el progreso, qué se probó, qué sirvió, qué no y por qué.
+Estado de tareas pendientes para el lanzamiento `v1.0.0` y backlog post-1.0.0. El historial de funcionalidades ya completadas se resume en [CHANGELOG.md](CHANGELOG.md).
 
-## F0. Spike sin código de producción (USB + Linux Wayland KDE)
+## Checklist final para publicar `v1.0.0`
 
-- [ ] Documentar instalación de dependencias (`docs/setup.md`) y protocolo v0 (`docs/protocol.md`).
-- [ ] Crear spike host en Python (`tools/spike/virtual_screen.py`): portal ScreenCast `VIRTUAL`, PipeWire + GStreamer (`nvh264enc`, respaldo `openh264enc`), servidor TCP puerto 27183 y auto-prueba de tramas.
-- [ ] Crear app Android mínima (`android/`) con Gradle 9, `SurfaceView` + `MediaCodec` baja latencia y tests de protocolo.
-- [ ] Crear esqueleto del workspace Rust (`host/`) con el crate `protocol` y tests con el mismo vector de bytes.
-- [ ] Autorizar depuración USB en Fire HD 10 y registrar modelo, API SDK y resolución real.
-- [ ] Probar flujo completo en la Fire HD 10 (`adb reverse` + portal VIRTUAL + decodificación H.264), verificar resolución del portal y medir latencia visual.
+- [x] Host Rust (`1.0.0`) validado en Linux (`24/24` tests, `0` warnings) y Windows (`25/25` tests, `0` warnings, icono `winresource` y bandeja).
+- [x] Cliente Android (`1.0.0`, `versionCode = 2`) validado (`./gradlew test assembleDebug`) y APK nombrado `JMultiDisplay-<version>-android.apk`.
+- [x] Instaladores y portables listos: Windows `.msi` + `.zip`, Linux `.rpm` + `.tar.gz`, Android `.apk`.
+- [x] CI/CD en GitHub Actions (`.github/workflows/ci.yml`, `release.yml`, `pages.yml`) y secrets de firma Android configurados.
+- [x] Documentación bilingüe (`README.md`, `README.es.md`, `docs/en/`, `docs/es/`), licencias (`LICENSE`, `THIRD_PARTY_LICENSES.md`), `CHANGELOG.md` y web en `site/`.
+- [ ] Merge final `develop` → `main` y activar **Settings → Pages → Source: GitHub Actions**.
+- [ ] Crear y publicar tag `v1.0.0` (`git tag -a v1.0.0 -m "Release v1.0.0" && git push origin v1.0.0`) y verificar los artefactos generados por `release.yml`.
 
-## F1. MVP Linux Wayland (Host en Rust)
+## Backlog opcional (post-1.0.0)
 
-- [ ] Instalar paquetes de desarrollo en Fedora (requiere `sudo`):
-  `sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel pipewire-devel clang-devel dbus-devel`
-- [ ] Añadir crate host (`core` + módulo Linux) con `ashpd` (portal ScreenCast VIRTUAL) y `gstreamer-rs`.
-- [ ] Gestionar resolución del monitor virtual (evaluar `zkde_screencast_unstable_v1` si el portal VIRTUAL no permite fijar resolución exacta).
-- [ ] Negociar resolución y refresco a partir del mensaje `HELLO` de Android.
-- [ ] Objetivo: escritorio extendido funcional con < 60 ms de latencia.
+### Pruebas en hardware y compositores adicionales
+- [ ] Linux VA-API (`vah264enc` / `vaapih265enc` con RPM Fusion en Intel/AMD) y QuickSync (`qsvh264enc`).
+- [ ] Windows AMD AMF (`amfh264enc`) y QuickSync (`qsvh264enc`) con captura real de escritorio.
+- [ ] Captura real de escritorio con respaldo por software (`openh264enc`).
+- [ ] Validación en vivo bajo sesiones X11 (`xrandr`/`evdi`), GNOME Wayland, Sway y Hyprland (actualmente cubiertos por tests unitarios; verificado en vivo en KDE Wayland).
 
-## F2. Input táctil y stylus
-
-- [ ] Enviar eventos táctiles/gestos/stylus desde Android mediante tramas `INPUT` normalizadas.
-- [ ] Inyectar eventos en Linux Wayland usando portal `RemoteDesktop` / `libei` (respaldo `uinput`) mapeados al monitor virtual.
-
-## F3. Host Windows 10/11
-
-- [ ] Evaluar e integrar `Virtual-Display-Driver` (VDD) o `SudoVDA` (Apollo) para crear/destruir monitores virtuales por sesión.
-- [ ] Captura DXGI vía GStreamer (`d3d11screencapturesrc`) + codificación HW (NVENC / QSV / Media Foundation).
-- [ ] Inyección de input con `InjectSyntheticPointerInput` (táctil/lápiz) o `SendInput`.
-- [ ] Probar en Windows 11 (dual boot) con Fire HD 10 y POCO F4 GT.
-
-## F4. Interfaz gráfica del host (Slint)
-
-- [ ] Diseñar interfaz Slint: lista de dispositivos `adb`, selección de resolución/escala/orientación, bitrate, iniciar/detener.
-- [ ] Añadir icono en la bandeja del sistema (`tray-icon`).
-
-## F5. Pulido y compatibilidad
-
-- [ ] Rotación en caliente, reconexión automática, soporte multi-dispositivo.
-- [ ] Soporte HEVC (H.265) y selección automática de códec.
-- [ ] Soporte Linux X11 (`evdi` / `xrandr`).
-- [ ] Pantallas de configuración y conexión con Jetpack Compose en Android.
-- [ ] Evaluar transporte USB sin depuración (AOA — Android Open Accessory).
-
-## F6. Red local (WiFi)
-
-- [ ] Descubrimiento por mDNS (`mdns-sd` / `NsdManager`).
-- [ ] Emparejamiento con PIN/QR y cifrado TLS (`rustls`).
-- [ ] Bitrate adaptativo y recuperación de pérdidas (FEC/RTP, inspirado en técnicas de Sunshine sin copiar código GPL).
-
-## F7. Empaquetado y distribución
-
-- [ ] Linux: paquete RPM / Flatpak.
-- [ ] Windows: instalador MSI incluyendo el driver virtual firmado.
-- [ ] Android: APK firmado para distribución.
+### Mejoras opcionales
+- [ ] Soporte de presión de stylus (`ABS_PRESSURE` / `TOOL_PEN`).
+- [ ] Revisar micro-tirones residuales en WiFi si aparecen en pruebas prolongadas con escritorio real.
+- [ ] Paquete Flatpak / AppImage opcional para Linux.

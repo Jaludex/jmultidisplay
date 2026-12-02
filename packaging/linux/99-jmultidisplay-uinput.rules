@@ -1,0 +1,2 @@
+# Permite acceso a /dev/uinput para sesiones locales activas sin sudo (JMultiDisplay)
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

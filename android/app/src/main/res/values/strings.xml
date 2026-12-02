@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">JMultiDisplay</string>
+    <string name="status_waiting">Waiting for host connection (USB or WiFi)…</string>
+    <string name="status_connecting">Connecting to host…</string>
+    <string name="status_auth_failed">TLS / PIN authentication failed</string>
+    <string name="btn_usb_connect">USB Connection</string>
+    <string name="btn_wifi_connect">Wireless Connection</string>
+    <string name="btn_settings">Settings</string>
+    <string name="usb_screen_title">USB Connection</string>
+    <string name="usb_use_mode">Use USB mode (127.0.0.1)</string>
+    <string name="wifi_screen_title">Wireless Connection</string>
+    <string name="wifi_selected_pc">Selected PC: %1$s</string>
+    <string name="wifi_advanced_show">Advanced settings</string>
+    <string name="wifi_advanced_hide">Hide advanced settings</string>
+    <string name="wifi_select_pc_hint">Select a discovered PC or open Advanced settings to enter it manually.</string>
+    <string name="btn_back">Back</string>
+    <string name="settings_title">JMultiDisplay Settings</string>
+    <string name="settings_host">Host IP / Address</string>
+    <string name="settings_port">TCP Port</string>
+    <string name="settings_hevc">Prefer HEVC (H.265) when available</string>
+    <string name="settings_keep_on">Keep screen on while open</string>
+    <string name="settings_decoders">Detected HW Video Decoders</string>
+    <string name="settings_usb_guide_title">Enable USB Debugging (Wired mode)</string>
+    <string name="settings_usb_guide_steps">1. Open Device Settings -&gt; About phone / tablet.\n2. Tap Build number 7 times to unlock Developer options.\n3. Open Developer options and enable USB debugging.\n4. Plug the USB cable into the PC and tap Allow.</string>
+    <string name="settings_open_dev_options">Open Developer / Device settings</string>
+    <string name="settings_tls">WiFi encrypted mode (TLS + PIN)</string>
+    <string name="settings_pin">Pairing PIN</string>
+    <string name="settings_fp">TLS SHA-256 Fingerprint</string>
+    <string name="settings_uri">Pairing URI (jmd://…)</string>
+    <string name="settings_wifi_hosts">Discovered WiFi PCs (mDNS)</string>
+    <string name="settings_wifi_scanning">Searching local network…</string>
+    <string name="settings_tls_invalid">TLS mode requires a PIN and 64-char SHA-256 fingerprint.</string>
+    <string name="settings_none">None</string>
+    <string name="settings_save">Save</string>
+    <string name="settings_cancel">Cancel</string>
+    <string name="settings_invalid">Enter a valid host and port (1–65535).</string>
+    <string name="about_title">About JMultiDisplay</string>
+    <string name="about_description">Virtual secondary display and multitouch client for Android over USB or WiFi.</string>
+    <string name="about_author">Author: Jaludex</string>
+    <string name="about_license">License: GPL-3.0-or-later (LICENSE · THIRD_PARTY_LICENSES.md)</string>
+    <string name="about_repo_label">GitHub Repository</string>
+    <string name="about_credits_title">Open-source credits</string>
+    <string name="about_credits_body">Jetpack Compose · Material 3 · Android MediaCodec · Rust · GStreamer · Slint · rustls · MttVDD</string>
+</resources>

@@ -8,3 +8,7 @@ local.properties
 *.iml
 __pycache__/
 .kotlin/
+dist/
+android/keystore.properties
+*.jks
+*.keystore

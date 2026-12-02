@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JMultiDisplay — Secondary Display &amp; Multitouch for Android</title>
+  <meta name="description" content="Extend your Linux or Windows desktop onto an Android phone or tablet with touchscreen support over USB or WiFi." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="JMultiDisplay — Secondary Display &amp; Multitouch for Android" />
+  <meta property="og:description" content="Extend your Linux or Windows desktop onto an Android phone or tablet with touchscreen support over USB or WiFi." />
+  <meta property="og:url" content="https://jaludex.github.io/jmultidisplay/" />
+  <meta property="og:image" content="https://jaludex.github.io/jmultidisplay/assets/screenshot-host.webp" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/svg+xml" href="assets/logo-adaptive.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="i18n.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#">
+        <img src="assets/logo-adaptive.svg" alt="" width="32" height="32" />
+        <span>JMultiDisplay</span>
+      </a>
+      <nav class="nav-actions" aria-label="Main navigation">
+        <a class="nav-link" href="#features" data-i18n="navFeatures">Features</a>
+        <a class="nav-link" href="#quickstart" data-i18n="navQuickstart">Quick Start</a>
+        <a class="nav-link" href="#screenshots" data-i18n="navPreview">Screenshots</a>
+        <a class="github-btn" href="https://github.com/Jaludex/jmultidisplay" aria-label="GitHub repository">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <div class="lang-toggle" role="group" aria-label="Language selector">
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang="es" aria-pressed="false">ES</button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="container">
+        <div class="desktop-stage" id="desktop-stage">
+          <div class="monitor-wrap">
+            <div class="monitor-frame is-active" id="monitor-frame">
+              <div class="monitor-screen" id="monitor-screen">
+                <div class="monitor-body">
+                  <h1 data-i18n="heroTitle">Use your Android phone or tablet as a second PC screen</h1>
+                  <p class="hero-subtitle" data-i18n="heroSubtitle">
+                    Extend your Linux or Windows desktop onto Android—drag windows across, use touch gestures, and gain extra workspace over USB or WiFi.
+                  </p>
+                  <div class="hero-cta">
+                    <a class="btn btn-primary" data-asset="auto" href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="ctaDownload">Download latest release</a>
+                    <span class="cursor-hint" data-i18n="cursorHint">Move your cursor across to the phone →</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="monitor-neck" aria-hidden="true"></div>
+            <div class="monitor-base" aria-hidden="true"></div>
+          </div>
+
+          <div class="screen-bridge" aria-hidden="true">
+            <div class="bridge-track"><span class="bridge-dot" id="bridge-dot"></span></div>
+          </div>
+
+          <aside class="phone-frame" id="phone-frame" aria-label="Downloads">
+            <div class="phone-notch" aria-hidden="true"></div>
+            <div class="phone-screen" id="phone-screen">
+              <div class="phone-body" id="download">
+                <h2 class="phone-heading" data-i18n="dlTitle">Downloads</h2>
+
+                <span class="dl-group-label" data-i18n="dlHostGroup">Host (PC)</span>
+
+                <article class="dl-item">
+                  <div class="dl-top">
+                    <strong>Windows 10 / 11</strong>
+                    <span class="dl-pkg">.msi · .zip</span>
+                  </div>
+                  <p data-i18n="winDesc">Installer with everything included or portable zip.</p>
+                  <div class="dl-links">
+                    <a data-asset="win-msi" href="https://github.com/Jaludex/jmultidisplay/releases/latest/download/JMultiDisplay-1.0.0-x64.msi" download data-i18n="dlMsi">Installer .msi</a>
+                    <a data-asset="win-zip" href="https://github.com/Jaludex/jmultidisplay/releases/latest/download/JMultiDisplay-1.0.0-win-x64-portable.zip" download data-i18n="dlZip">Portable .zip</a>
+                    <a class="doc-setup" data-section="win" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#windows-1011-rust-host" data-i18n="setupGuide">Setup guide</a>
+                  </div>
+                </article>
+
+                <article class="dl-item">
+                  <div class="dl-top">
+                    <strong>Linux (x86_64)</strong>
+                    <span class="dl-pkg">.rpm · .tar.gz</span>
+                  </div>
+                  <p data-i18n="linuxDesc">RPM package or portable archive.</p>
+                  <div class="dl-links">
+                    <a data-asset="linux-rpm" href="https://github.com/Jaludex/jmultidisplay/releases/latest/download/jmultidisplay-1.0.0-1.x86_64.rpm" download data-i18n="dlRpm">Package .rpm</a>
+                    <a data-asset="linux-tar" href="https://github.com/Jaludex/jmultidisplay/releases/latest/download/jmultidisplay-1.0.0-linux-x86_64-portable.tar.gz" download data-i18n="dlTar">Portable .tar.gz</a>
+                    <a class="doc-setup" data-section="linux" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#linux-rust-host" data-i18n="setupGuide">Setup guide</a>
+                  </div>
+                </article>
+
+                <span class="dl-group-label" data-i18n="dlClientGroup">Client</span>
+
+                <article class="dl-item">
+                  <div class="dl-top">
+                    <strong>Android 8.0+</strong>
+                    <span class="dl-pkg">.apk</span>
+                  </div>
+                  <p data-i18n="androidDesc">Companion app for phone or tablet.</p>
+                  <div class="dl-links">
+                    <a data-asset="android-apk" href="https://github.com/Jaludex/jmultidisplay/releases/latest/download/JMultiDisplay-1.0.0-android.apk" download data-i18n="dlApk">Download .apk</a>
+                    <a class="doc-setup" data-section="android" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#android-kotlin--jetpack-compose-client" data-i18n="setupGuide">Setup guide</a>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <h2 class="section-title" data-i18n="featTitle">Features</h2>
+        <p class="section-lead" data-i18n="featLead">Turn a spare phone or tablet into an extra monitor for everyday work.</p>
+        <div class="grid-2">
+          <article class="card">
+            <h3 data-i18n="f1Title">Extend or mirror your desktop</h3>
+            <p data-i18n="f1Desc">Drag chats, notes, or toolbars onto a separate screen to keep your main monitor clear, or mirror it directly from your system display settings.</p>
+          </article>
+          <article class="card">
+            <h3 data-i18n="f2Title">Connect by USB or WiFi</h3>
+            <p data-i18n="f2Desc">Plug in a USB cable for direct setup, or connect wirelessly over your home WiFi with a pairing PIN.</p>
+          </article>
+          <article class="card">
+            <h3 data-i18n="f3Title">Smooth, sharp video</h3>
+            <p data-i18n="f3Desc">Automatically picks the best video encoder available on your PC so motion stays fluid without slowing your computer down.</p>
+          </article>
+          <article class="card">
+            <h3 data-i18n="f4Title">Touchscreen &amp; flexible placement</h3>
+            <p data-i18n="f4Desc">Tap, scroll, and zoom with up to 10 fingers, rotate between portrait and landscape anytime, and place the screen on any side.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section">
+      <div class="container">
+        <h2 class="section-title" data-i18n="qsTitle">Quick Start</h2>
+        <p class="section-lead" data-i18n="qsLead">Choose how you want to connect.</p>
+
+        <div class="tabs" role="tablist" aria-label="Connection methods">
+          <button id="tab-usb" type="button" class="tab-btn" role="tab" aria-selected="true" aria-controls="panel-usb" data-i18n="tabUsb">USB Cable</button>
+          <button id="tab-wifi" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-wifi" tabindex="-1" data-i18n="tabWifi">WiFi</button>
+        </div>
+
+        <div id="panel-usb" class="tab-panel" role="tabpanel" aria-labelledby="tab-usb">
+          <ol class="steps-list">
+            <li data-i18n="usb1">Turn on USB Debugging on Android (both apps include a built-in step-by-step guide).</li>
+            <li data-i18n="usb2">Plug in your USB cable and tap Allow when Android asks to trust this computer.</li>
+            <li data-i18n="usb3">Open JMultiDisplay on your PC, choose where to place the screen, click Start streaming, and open JMultiDisplay on Android.</li>
+          </ol>
+        </div>
+
+        <div id="panel-wifi" class="tab-panel" role="tabpanel" aria-labelledby="tab-wifi" hidden>
+          <ol class="steps-list">
+            <li data-i18n="wifi1">Check Local WiFi in JMultiDisplay on your PC and click Start streaming to see your pairing PIN.</li>
+            <li data-i18n="wifi2">Open JMultiDisplay on Android, tap Wireless connection, and select your PC from the list.</li>
+            <li data-i18n="wifi3">Enter the PIN once to connect and start using your device as a second screen.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots" class="section">
+      <div class="container">
+        <h2 class="section-title" data-i18n="shotTitle">Screenshots</h2>
+        <div class="screenshots">
+          <figure class="shot-frame">
+            <img src="assets/screenshot-host.webp" alt="JMultiDisplay desktop host GUI" width="490" height="320" loading="lazy" />
+          </figure>
+          <figure class="shot-frame">
+            <img src="assets/screenshot-android.webp" alt="JMultiDisplay Android initial screen" width="200" height="320" loading="lazy" />
+          </figure>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <span data-i18n="footerCopy">JMultiDisplay by Jaludex · Licensed under</span>
+        <a href="https://github.com/Jaludex/jmultidisplay/blob/main/LICENSE">GPL-3.0-or-later</a>
+      </div>
+      <div class="footer-links">
+        <a class="doc-readme" href="https://github.com/Jaludex/jmultidisplay/blob/main/README.md">README</a>
+        <a class="doc-proto" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/protocol.md" data-i18n="footerProto">Protocol</a>
+        <a href="https://github.com/Jaludex/jmultidisplay/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/Jaludex/jmultidisplay/blob/main/THIRD_PARTY_LICENSES.md" data-i18n="footerThird">Third-party licenses</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
