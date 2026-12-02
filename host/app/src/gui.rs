@@ -94,6 +94,7 @@ struct Strings {
     lbl_codec: &'static str,
     lbl_bitrate: &'static str,
     bitrate_placeholder: &'static str,
+    autostart_chk: &'static str,
     sec_status: &'static str,
     lbl_telemetry: &'static str,
     btn_start: &'static str,
@@ -161,6 +162,7 @@ fn tr(lang: Lang) -> &'static Strings {
             lbl_codec: "Códec:",
             lbl_bitrate: "Bitrate (kbps):",
             bitrate_placeholder: "Automático según modo",
+            autostart_chk: "Iniciar con el sistema (en bandeja)",
             sec_status: "Estado y telemetría",
             lbl_telemetry: "Telemetría:",
             btn_start: "Iniciar transmisión",
@@ -248,6 +250,7 @@ fn tr(lang: Lang) -> &'static Strings {
             lbl_codec: "Codec:",
             lbl_bitrate: "Bitrate (kbps):",
             bitrate_placeholder: "Auto by mode",
+            autostart_chk: "Start with system (minimized)",
             sec_status: "Status & telemetry",
             lbl_telemetry: "Telemetry:",
             btn_start: "Start streaming",
@@ -374,6 +377,8 @@ slint::slint! {
         in-out property <string> t-lbl-codec: "Codec:";
         in-out property <string> t-lbl-bitrate: "Bitrate:";
         in-out property <string> t-bitrate-placeholder: "";
+        in-out property <string> t-autostart-chk: "Start with system";
+        in-out property <bool> autostart-enabled: false;
         in-out property <string> t-sec-status: "Status";
         in-out property <string> t-lbl-telemetry: "Telemetry:";
         in-out property <string> t-btn-start: "Start";
@@ -399,6 +404,7 @@ slint::slint! {
         callback lang-changed(int);
         callback device-changed(int);
         callback config-changed();
+        callback autostart-toggled(bool);
         callback dismiss-onboarding();
         callback refresh-usb();
         callback prepare-usb();
@@ -845,6 +851,11 @@ slint::slint! {
                                     edited => { root.config-changed(); }
                                 }
                             }
+                            CheckBox {
+                                text: root.t-autostart-chk;
+                                checked <=> root.autostart-enabled;
+                                toggled => { root.autostart-toggled(self.checked); }
+                            }
                         }
                     }
                 }
@@ -907,6 +918,7 @@ fn apply_lang(win: &MainWindow, lang: Lang) {
     win.set_t_lbl_codec(s.lbl_codec.into());
     win.set_t_lbl_bitrate(s.lbl_bitrate.into());
     win.set_t_bitrate_placeholder(s.bitrate_placeholder.into());
+    win.set_t_autostart_chk(s.autostart_chk.into());
     win.set_t_sec_status(s.sec_status.into());
     win.set_t_lbl_telemetry(s.lbl_telemetry.into());
     win.set_t_btn_start(s.btn_start.into());
@@ -987,6 +999,25 @@ fn find_adb_binary() -> PathBuf {
         }
     }
     PathBuf::from(adb_name)
+}
+
+fn is_bundled_adb(adb_path: &std::path::Path, exe_path: &std::path::Path) -> bool {
+    let Some(exe_dir) = exe_path.parent() else {
+        return false;
+    };
+    let adb_canon = std::fs::canonicalize(adb_path).unwrap_or_else(|_| adb_path.to_path_buf());
+    let dir_canon = std::fs::canonicalize(exe_dir).unwrap_or_else(|_| exe_dir.to_path_buf());
+    adb_canon.starts_with(&dir_canon)
+}
+
+/// Detiene el demonio `adb` al salir solo si corresponde al binario empaquetado junto al host.
+fn stop_bundled_adb() {
+    let adb = find_adb_binary();
+    if let Ok(exe) = env::current_exe()
+        && is_bundled_adb(&adb, &exe)
+    {
+        let _ = hidden_command(&adb).arg("kill-server").output();
+    }
 }
 
 fn list_adb_devices() -> Result<Vec<AdbDevice>, String> {
@@ -1493,13 +1524,13 @@ fn spawn_windows_tray(
     win_weak: slint::Weak<MainWindow>,
     state: Arc<Mutex<ServerState>>,
     visible: Arc<AtomicBool>,
-) {
+) -> Option<tray_icon::TrayIcon> {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem};
     use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     let Ok(icon) = Icon::from_rgba(include_bytes!("../assets/tray-32.rgba").to_vec(), 32, 32)
     else {
-        return;
+        return None;
     };
 
     let lang = state.lock().map(|s| s.lang).unwrap_or(Lang::Es);
@@ -1521,7 +1552,7 @@ fn spawn_windows_tray(
         .with_icon(icon)
         .build()
     else {
-        return;
+        return None;
     };
 
     let w_ev = win_weak.clone();
@@ -1562,16 +1593,20 @@ fn spawn_windows_tray(
         }
     })));
 
-    // Mantiene el icono vivo hasta el fin del proceso.
-    Box::leak(Box::new(tray));
+    Some(tray)
 }
 
-pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result<(), String> {
+pub fn run_gui(
+    base_cfg: HostConfig,
+    global_stop: &'static AtomicBool,
+    start_minimized: bool,
+) -> Result<(), String> {
     let win = MainWindow::new().map_err(|e| format!("no se pudo crear ventana Slint: {e}"))?;
     win.set_about_version(env!("CARGO_PKG_VERSION").into());
     let initial_lang = Lang::detect();
     apply_lang(&win, initial_lang);
-    let tray_visible = Arc::new(AtomicBool::new(true));
+    win.set_autostart_enabled(crate::platform::is_autostart_enabled());
+    let tray_visible = Arc::new(AtomicBool::new(!start_minimized));
 
     let state = Arc::new(Mutex::new(ServerState {
         base_cfg: base_cfg.clone(),
@@ -1634,6 +1669,17 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
         }
     });
 
+    let w_auto = win.as_weak();
+    win.on_autostart_toggled(move |enabled| {
+        if let Err(e) = crate::platform::set_autostart_enabled(enabled) {
+            eprintln!("Aviso: no se pudo cambiar inicio automático: {e}");
+            if let Some(w) = w_auto.upgrade() {
+                w.set_autostart_enabled(crate::platform::is_autostart_enabled());
+                w.set_status_text(e.into());
+            }
+        }
+    });
+
     let w_ref = win.as_weak();
     let st_ref = Arc::clone(&state);
     win.on_refresh_usb(move || {
@@ -1678,18 +1724,16 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
     let vis_close = Arc::clone(&tray_visible);
     let st_close = Arc::clone(&state);
     win.window().on_close_requested(move || {
-        let running = st_close.lock().map(|s| s.is_running()).unwrap_or(false);
         vis_close.store(false, Ordering::Relaxed);
-        if !running {
-            let _ = slint::quit_event_loop();
-        }
+        stop_server(&st_close);
+        let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
     });
 
     #[cfg(target_os = "linux")]
     spawn_linux_tray(win.as_weak(), Arc::clone(&state), Arc::clone(&tray_visible));
     #[cfg(target_os = "windows")]
-    spawn_windows_tray(win.as_weak(), Arc::clone(&state), Arc::clone(&tray_visible));
+    let _win_tray = spawn_windows_tray(win.as_weak(), Arc::clone(&state), Arc::clone(&tray_visible));
 
     let timer = slint::Timer::default();
     let st_sig = Arc::clone(&state);
@@ -1700,11 +1744,17 @@ pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result
         }
     });
 
-    win.show().map_err(|e| format!("error mostrando ventana Slint: {e}"))?;
-    slint::run_event_loop_until_quit()
-        .map_err(|e| format!("error en bucle Slint: {e}"))?;
+    if !start_minimized {
+        win.show()
+            .map_err(|e| format!("error mostrando ventana Slint: {e}"))?;
+    }
+    let loop_res = slint::run_event_loop_until_quit()
+        .map_err(|e| format!("error en bucle Slint: {e}"));
+    #[cfg(target_os = "windows")]
+    drop(_win_tray);
     stop_server(&state);
-    Ok(())
+    stop_bundled_adb();
+    loop_res
 }
 
 #[cfg(test)]
@@ -1755,5 +1805,18 @@ mod tests {
         assert!(is_valid_adb_serial("192.168.1.10:5555"));
         assert!(!is_valid_adb_serial("-d"));
         assert!(!is_valid_adb_serial("abc;rm -rf /"));
+    }
+
+    #[test]
+    fn bundled_adb_detection_matches_only_install_tree() {
+        let exe = PathBuf::from(r"C:\Program Files\JMultiDisplay\jmultidisplay-host.exe");
+        assert!(is_bundled_adb(
+            &PathBuf::from(r"C:\Program Files\JMultiDisplay\adb\adb.exe"),
+            &exe
+        ));
+        assert!(!is_bundled_adb(
+            &PathBuf::from(r"C:\Android\Sdk\platform-tools\adb.exe"),
+            &exe
+        ));
     }
 }
