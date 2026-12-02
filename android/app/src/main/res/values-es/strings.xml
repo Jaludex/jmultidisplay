@@ -35,4 +35,11 @@
     <string name="settings_save">Guardar</string>
     <string name="settings_cancel">Cancelar</string>
     <string name="settings_invalid">Ingresa un host y puerto válido (1–65535).</string>
+    <string name="about_title">Acerca de JMultiDisplay</string>
+    <string name="about_description">Cliente de pantalla secundaria virtual y entrada multitáctil por USB o WiFi.</string>
+    <string name="about_author">Autor: Jaludex</string>
+    <string name="about_license">Licencia: GPL-3.0-or-later (LICENSE · THIRD_PARTY_LICENSES.md)</string>
+    <string name="about_repo_label">Repositorio en GitHub</string>
+    <string name="about_credits_title">Créditos open-source</string>
+    <string name="about_credits_body">Jetpack Compose · Material 3 · Android MediaCodec · Rust · GStreamer · Slint · rustls · MttVDD</string>
 </resources>

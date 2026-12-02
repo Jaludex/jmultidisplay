@@ -28,11 +28,10 @@ enum Lang {
 impl Lang {
     fn detect() -> Self {
         for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-            if let Ok(val) = env::var(var) {
-                if let Some(l) = Self::from_locale(&val) {
+            if let Ok(val) = env::var(var)
+                && let Some(l) = Self::from_locale(&val) {
                     return l;
                 }
-            }
         }
         Self::Es
     }
@@ -110,6 +109,15 @@ struct Strings {
     tray_toggle_win: &'static str,
     tray_toggle_srv: &'static str,
     tray_quit: &'static str,
+    btn_about: &'static str,
+    about_title: &'static str,
+    about_desc: &'static str,
+    about_author: &'static str,
+    about_repo: &'static str,
+    about_license: &'static str,
+    about_credits_title: &'static str,
+    about_credits_body: &'static str,
+    btn_close: &'static str,
     modes: [&'static str; 3],
     orientations: [&'static str; 3],
     inputs: [&'static str; 2],
@@ -120,13 +128,13 @@ struct Strings {
 fn tr(lang: Lang) -> &'static Strings {
     match lang {
         Lang::Es => &Strings {
-            window_title: "JMultiDisplay — Pantalla secundaria USB",
-            subtitle: "Extensor de pantalla de baja latencia por USB",
+            window_title: "JMultiDisplay — Pantalla secundaria",
+            subtitle: "Pantalla secundaria y táctil (USB / WiFi)",
             badge_running: "ACTIVO",
             badge_stopped: "DETENIDO",
             sec_usb: "Dispositivos USB (ADB)",
             onboarding_title: "Inicio rápido",
-            onboarding_steps: "1. Activa Depuración USB en tu Android · 2. Conéctalo por cable USB y acepta el aviso · 3. Pulsa Iniciar transmisión",
+            onboarding_steps: "1. Conecta por USB (Depuración USB) o activa WiFi local · 2. Abre JMultiDisplay en Android · 3. Pulsa Iniciar transmisión",
             onboarding_dismiss: "Ocultar guía",
             lbl_profile: "Perfil:",
             profile_default: "Predeterminado (sin dispositivo)",
@@ -168,6 +176,15 @@ fn tr(lang: Lang) -> &'static Strings {
             tray_toggle_win: "Mostrar / Ocultar ventana",
             tray_toggle_srv: "Iniciar / Detener transmisión",
             tray_quit: "Salir",
+            btn_about: "Acerca de",
+            about_title: "Acerca de JMultiDisplay",
+            about_desc: "Pantalla secundaria virtual y entrada multitáctil para dispositivos Android por USB o WiFi.",
+            about_author: "Autor: Jaludex",
+            about_repo: "Repositorio: https://github.com/Jaludex/jmultidisplay",
+            about_license: "Licencia: GPL-3.0-or-later (LICENSE · THIRD_PARTY_LICENSES.md)",
+            about_credits_title: "Créditos y tecnologías open-source",
+            about_credits_body: "Rust · GStreamer · Slint · rustls · ring · zbus · ksni · tray-icon · MttVDD · Jetpack Compose",
+            btn_close: "Cerrar",
             modes: [
                 "Calidad (hasta 1440p · 20 Mbps · 60 fps)",
                 "Equilibrado (900p · 12 Mbps · 60 fps)",
@@ -198,13 +215,13 @@ fn tr(lang: Lang) -> &'static Strings {
             ],
         },
         Lang::En => &Strings {
-            window_title: "JMultiDisplay — USB Secondary Display",
-            subtitle: "Low-latency USB display extender",
+            window_title: "JMultiDisplay — Secondary Display",
+            subtitle: "Secondary display & touch (USB / WiFi)",
             badge_running: "ACTIVE",
             badge_stopped: "STOPPED",
             sec_usb: "USB Devices (ADB)",
             onboarding_title: "Quick start",
-            onboarding_steps: "1. Enable USB Debugging on Android · 2. Plug in USB cable and accept prompt · 3. Click Start streaming",
+            onboarding_steps: "1. Connect via USB (USB Debugging) or enable local WiFi · 2. Open JMultiDisplay on Android · 3. Click Start streaming",
             onboarding_dismiss: "Dismiss",
             lbl_profile: "Profile:",
             profile_default: "Default (no device)",
@@ -246,6 +263,15 @@ fn tr(lang: Lang) -> &'static Strings {
             tray_toggle_win: "Show / Hide window",
             tray_toggle_srv: "Start / Stop streaming",
             tray_quit: "Quit",
+            btn_about: "About",
+            about_title: "About JMultiDisplay",
+            about_desc: "Virtual secondary display and multitouch extender for Android devices over USB or WiFi.",
+            about_author: "Author: Jaludex",
+            about_repo: "Repository: https://github.com/Jaludex/jmultidisplay",
+            about_license: "License: GPL-3.0-or-later (LICENSE · THIRD_PARTY_LICENSES.md)",
+            about_credits_title: "Open-source credits & technologies",
+            about_credits_body: "Rust · GStreamer · Slint · rustls · ring · zbus · ksni · tray-icon · MttVDD · Jetpack Compose",
+            btn_close: "Close",
             modes: [
                 "Quality (up to 1440p · 20 Mbps · 60 fps)",
                 "Balanced (900p · 12 Mbps · 60 fps)",
@@ -289,6 +315,7 @@ slint::slint! {
 
     export component MainWindow inherits Window {
         title: root.t-window-title;
+        icon: @image-url("assets/logo-128.png");
         preferred-width: 780px;
         preferred-height: 480px;
         min-width: 680px;
@@ -296,6 +323,8 @@ slint::slint! {
 
         in-out property <bool> server-running: false;
         in-out property <bool> onboarding-visible: false;
+        in-out property <bool> about-visible: false;
+        in-out property <string> about-version: "";
         in-out property <bool> usb-guide-visible: false;
         in-out property <bool> wifi-mode: false;
         in-out property <int> lang-index: 0;
@@ -351,6 +380,15 @@ slint::slint! {
         in-out property <string> t-btn-stop: "Stop";
         in-out property <string> t-btn-tray: "Hide";
         in-out property <string> t-btn-quit: "Quit";
+        in-out property <string> t-btn-about: "About";
+        in-out property <string> t-about-title: "About JMultiDisplay";
+        in-out property <string> t-about-desc: "";
+        in-out property <string> t-about-author: "";
+        in-out property <string> t-about-repo: "";
+        in-out property <string> t-about-license: "";
+        in-out property <string> t-about-credits-title: "";
+        in-out property <string> t-about-credits-body: "";
+        in-out property <string> t-btn-close: "Close";
         in-out property <[string]> m-devices: [];
         in-out property <[string]> m-modes: [];
         in-out property <[string]> m-orientations: [];
@@ -379,6 +417,12 @@ slint::slint! {
                 HorizontalLayout {
                     spacing: 8px;
                     horizontal-stretch: 1;
+                    Image {
+                        source: @image-url("assets/logo-128.png");
+                        width: 26px;
+                        height: 26px;
+                        image-fit: contain;
+                    }
                     Text {
                         text: "JMultiDisplay";
                         font-size: 17px;
@@ -406,11 +450,70 @@ slint::slint! {
                         vertical-alignment: center;
                     }
                 }
+                Button {
+                    text: root.t-btn-about;
+                    clicked => { root.about-visible = !root.about-visible; }
+                }
                 ComboBox {
                     model: ["ES", "EN"];
                     current-index <=> root.lang-index;
                     width: 66px;
                     selected => { root.lang-changed(root.lang-index); }
+                }
+            }
+
+            if root.about-visible : Rectangle {
+                border-radius: 6px;
+                background: #f8fafc;
+                border-width: 1px;
+                border-color: #cbd5e1;
+                HorizontalBox {
+                    padding: 10px;
+                    spacing: 12px;
+                    Image {
+                        source: @image-url("assets/logo-128.png");
+                        width: 48px;
+                        height: 48px;
+                        image-fit: contain;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Text {
+                            text: root.t-about-title + " — JMultiDisplay v" + root.about-version;
+                            color: #0f172a;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.t-about-desc;
+                            color: #334155;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.t-about-author + "  ·  " + root.t-about-repo;
+                            color: #475569;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.t-about-license;
+                            color: #475569;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.t-about-credits-title + ": " + root.t-about-credits-body;
+                            color: #475569;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Button {
+                        text: root.t-btn-close;
+                        clicked => { root.about-visible = false; }
+                    }
                 }
             }
 
@@ -810,6 +913,15 @@ fn apply_lang(win: &MainWindow, lang: Lang) {
     win.set_t_btn_stop(s.btn_stop.into());
     win.set_t_btn_tray(s.btn_tray.into());
     win.set_t_btn_quit(s.btn_quit.into());
+    win.set_t_btn_about(s.btn_about.into());
+    win.set_t_about_title(s.about_title.into());
+    win.set_t_about_desc(s.about_desc.into());
+    win.set_t_about_author(s.about_author.into());
+    win.set_t_about_repo(s.about_repo.into());
+    win.set_t_about_license(s.about_license.into());
+    win.set_t_about_credits_title(s.about_credits_title.into());
+    win.set_t_about_credits_body(s.about_credits_body.into());
+    win.set_t_btn_close(s.btn_close.into());
     win.set_m_modes(str_model(&s.modes));
     win.set_m_orientations(str_model(&s.orientations));
     win.set_m_inputs(str_model(&s.inputs));
@@ -852,16 +964,14 @@ fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 fn find_adb_binary() -> PathBuf {
     let adb_name = if cfg!(target_os = "windows") { "adb.exe" } else { "adb" };
     let probe = if cfg!(target_os = "windows") { "where" } else { "which" };
-    if let Ok(out) = hidden_command(probe).arg(adb_name).output() {
-        if out.status.success() {
-            if let Some(first) = String::from_utf8_lossy(&out.stdout).lines().next() {
+    if let Ok(out) = hidden_command(probe).arg(adb_name).output()
+        && out.status.success()
+            && let Some(first) = String::from_utf8_lossy(&out.stdout).lines().next() {
                 let s = first.trim();
                 if !s.is_empty() {
                     return PathBuf::from(s);
                 }
             }
-        }
-    }
     for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
         if let Some(val) = env::var_os(var) {
             let p = PathBuf::from(val).join("platform-tools").join(adb_name);
@@ -936,11 +1046,10 @@ fn prepare_usb_devices(port: u16, lang: Lang, target_serial: Option<&str>) -> St
         Err(e) => return e,
     };
     let mut ready: Vec<_> = devs.into_iter().filter(|d| d.state == "device").collect();
-    if let Some(sel) = target_serial.filter(|s| !s.is_empty()) {
-        if ready.iter().any(|d| d.serial == sel) {
+    if let Some(sel) = target_serial.filter(|s| !s.is_empty())
+        && ready.iter().any(|d| d.serial == sel) {
             ready.retain(|d| d.serial == sel);
         }
-    }
     if ready.is_empty() {
         return s.no_auth_usb.to_string();
     }
@@ -1309,7 +1418,14 @@ fn spawn_linux_tray(
             "jmultidisplay".into()
         }
         fn icon_name(&self) -> String {
-            "video-display".into()
+            String::new()
+        }
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            vec![ksni::Icon {
+                width: 32,
+                height: 32,
+                data: include_bytes!("../assets/tray-32.argb").to_vec(),
+            }]
         }
         fn title(&self) -> String {
             "JMultiDisplay".into()
@@ -1381,9 +1497,8 @@ fn spawn_windows_tray(
     use tray_icon::menu::{Menu, MenuEvent, MenuItem};
     use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    // Icono RGBA mínimo 16x16 azul jmultidisplay (sin depender de archivos .ico externos).
-    let rgba = [0x25u8, 0x63, 0xeb, 0xff].repeat(16 * 16);
-    let Ok(icon) = Icon::from_rgba(rgba, 16, 16) else {
+    let Ok(icon) = Icon::from_rgba(include_bytes!("../assets/tray-32.rgba").to_vec(), 32, 32)
+    else {
         return;
     };
 
@@ -1402,7 +1517,7 @@ fn spawn_windows_tray(
     let Ok(tray) = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
-        .with_tooltip("jmultidisplay")
+        .with_tooltip("JMultiDisplay")
         .with_icon(icon)
         .build()
     else {
@@ -1453,6 +1568,7 @@ fn spawn_windows_tray(
 
 pub fn run_gui(base_cfg: HostConfig, global_stop: &'static AtomicBool) -> Result<(), String> {
     let win = MainWindow::new().map_err(|e| format!("no se pudo crear ventana Slint: {e}"))?;
+    win.set_about_version(env!("CARGO_PKG_VERSION").into());
     let initial_lang = Lang::detect();
     apply_lang(&win, initial_lang);
     let tray_visible = Arc::new(AtomicBool::new(true));

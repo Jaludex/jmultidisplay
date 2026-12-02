@@ -86,10 +86,26 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 ## F7. Empaquetado y distribución
 
 - [x] **Mejorar layout de la GUI de escritorio (Slint) y cliente Android (`JMultiDisplay`):** ventana Slint compactada a 2 columnas (`780x480` dentro de `ScrollView`), tarjeta de espera redondeada en `MainActivity`, `SettingsActivity` responsiva (2 columnas en tablet horizontal) y marca actualizada a `JMultiDisplay`.
-- [ ] Linux: paquete RPM / Flatpak + incluir regla `udev` (`99-jmultidisplay-uinput.rules` con `TAG+="uaccess"`) para garantizar acceso a `/dev/uinput` sin `sudo` en cualquier distribución.
-- [ ] Windows: instalador MSI único sin pasos manuales para el usuario final, empaquetando el driver virtual MttVDD firmado (`devcon`/`pnputil`), las claves de registro (`HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver` → `VDDPATH` / `SettingsPath`), el runtime mínimo de GStreamer MSVC y `adb.exe` (Android Platform Tools).
-- [ ] Android: APK firmado para distribución.
-- [ ] **Logos, créditos y metadatos de las aplicaciones:** añadir iconos/logos propios (icono adaptativo Android, `.desktop`/icono Linux, icono y versión del ejecutable Windows) y pantalla/sección de créditos y metadatos de `JMultiDisplay`.
+- [x] Linux: paquete RPM + regla `udev` (`99-jmultidisplay-uinput.rules` con `TAG+="uaccess"`) en `packaging/linux/` (`jmultidisplay.spec`, `build-rpm.sh` → `dist/linux/*.rpm`, verificado con `rpm -qlp`; pendiente Flatpak opcional y prueba de instalación real en otro equipo).
+- [ ] Windows: instalador MSI único sin pasos manuales para el usuario final (`packaging/windows/jmultidisplay.wxs` + `build-msi.ps1` + `vdd_settings.default.xml` listos para WiX v4/v5 con MttVDD + `pnputil`, claves `HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver`, runtime mínimo GStreamer MSVC y `adb.exe`; falta compilar y probar en Windows).
+- [x] Android: APK firmado para distribución (`signingConfigs.release` en `android/app/build.gradle.kts`, `packaging/android/build-release.sh` → `dist/android/app-release.apk` verificado con `apksigner`).
+- [ ] **Versiones portables de escritorio:** empaquetar distribución portable sin instalador para Linux (`.tar.gz` / AppImage) y Windows (`.zip` portable con binario, `adb.exe`, runtime mínimo de GStreamer y licencias).
+- [ ] **CI/CD (GitHub Actions):** automatizar builds y releases multiplataforma (Linux, Windows MSI y Android APK firmado) al publicar tags tras las pruebas manuales.
+- [x] **Logos, créditos y metadatos de las aplicaciones:** logo fuente en `assets/logo-source.png`, iconos adaptativos con fondo blanco (`#FFFFFF`) y tarjeta Acerca de/créditos en Android (`MainActivity`, `SettingsActivity`), iconos `.ico`/bandeja/Slint + sección Acerca de en host (`host/app/assets/`, `build.rs`, `gui.rs`), e iconos `hicolor` + `.desktop` en `packaging/linux/`.
+
+## F8. Cierre de producto y lanzamiento 1.0.0
+
+Orden sugerido (la versión, el changelog y la web van al final).
+
+- [x] **Logo adaptativo en escritorio** *(vectorizado a SVG escalable `assets/logo-adaptive.svg` → `hicolor/scalable`, con contorno claro fino; PNG/ICO/bandeja renderizados desde el SVG, sin fondo)*: que el icono se integre con el tema del sistema (p. ej. KDE usa iconos circulares). Entregar variante adaptativa si es posible (SVG/forma neutra que el sistema recorte, o iconos hicolor redondos/cuadrados); si no es viable, dejar la versión de escritorio **sin fondo** (transparente). Aplica a `.desktop`/hicolor, bandeja (`ksni`/`tray-icon`) y ventana Slint.
+- [x] **Licencia y archivo `LICENSE`:** elegida **GPL-3.0-or-later** (Slint por su opción GPL-3.0; GStreamer LGPL). Añadidos `LICENSE` y `THIRD_PARTY_LICENSES.md` (crates de `Cargo.lock`, textos deduplicados + componentes no-Cargo). *Pendiente al empaquetar (F7):* incluir textos/oferta de código fuente de GStreamer, licencia de MttVDD y de `adb` en los instaladores; mencionar la licencia en README y About; añadir licencias de AndroidX/Compose al APK si se desea (Apache-2.0).
+- [x] **Rebranding:** eliminado el énfasis en «baja latencia» de textos, subtítulos y descripciones en host Slint (`gui.rs`) y Android (`strings.xml` / `values-es`).
+- [x] **Corregir labels que mencionan solo USB:** actualizados `window_title`, `subtitle` y `onboarding_steps` en `gui.rs` (ES/EN) para reflejar «Pantalla secundaria» y uso tanto por USB como por WiFi.
+- [ ] **README completo:** descripción, capturas, características, requisitos, instalación (Linux/Windows/Android), uso USB y WiFi, compatibilidad, compilación, **sección de licencia (GPL-3.0-or-later, enlace a `LICENSE` y `THIRD_PARTY_LICENSES.md`)** y créditos.
+- [x] **Licencia en las pantallas Acerca de:** añadido «GPL-3.0-or-later (LICENSE · THIRD_PARTY_LICENSES.md)» en el panel Acerca de del host Slint (`gui.rs`, ES/EN) y en `SettingsActivity` (`strings.xml`, ES/EN) de Android. *(Pendiente opcional: incluir textos Apache-2.0 de AndroidX/Compose dentro del APK si se distribuye por separado).*
+- [ ] **Al final de todo:** bump de versión a `1.0.0` (`host/app/Cargo.toml`, `android/app/build.gradle.kts` con `versionCode`, etc.).
+- [ ] **Al final de todo:** actualizar `CHANGELOG.md` con la versión `1.0.0`.
+- [ ] **Al final de todo:** crear la web del proyecto (landing con descripción, descargas, guía rápida y créditos/licencia).
 
 ## Estado actual tras validación en Linux (`develop`)
 
@@ -99,6 +115,6 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
   - `--source native --codec auto --position right`: Portal `VIRTUAL` (`Virtual-jmultidisplay`, cursor embebido), `/dev/uinput` (`event31 -> Virtual-jmultidisplay`), `nvh265enc` (`Hevc`), `60.0 fps` y USB `PING RTT: 4.16–5.60 ms`.
   - Benchmarks: `docs/benchmarks/linux-encoders.md`, `docs/benchmarks/windows-encoders.md` y `docs/benchmarks/wifi-vs-usb.md`; evaluación AOA en `docs/aoa-evaluation.md`.
 - **Siguientes pasos abiertos:**
-  1. Continuar con **F7 (Empaquetado y distribución):** logos/créditos/metadatos, RPM/Flatpak + `udev` en Linux, instalador MSI único en Windows y APK firmado en Android.
+  1. Continuar con **F7 (Empaquetado y distribución):** RPM/Flatpak + `udev` en Linux, instalador MSI único en Windows y APK firmado en Android.
   2. Probar en vivo X11 (`xrandr`/`evdi`), GNOME Wayland y Hyprland/Sway, VA-API / QuickSync Linux (al tener RPM Fusion) y `openh264enc` con `--source native`.
   3. *(Opcional)* Verificar visualmente `--source native` en WiFi con `gop-size=-1` y revisar micro-tirones residuales si persisten.

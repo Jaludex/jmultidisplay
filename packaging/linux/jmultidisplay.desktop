@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=JMultiDisplay
+Comment=Virtual display and multitouch streaming host for Android
+Comment[es]=Host de pantalla virtual y multitáctil para dispositivos Android
+Exec=jmultidisplay-host --gui
+Icon=jmultidisplay
+Terminal=false
+Categories=Utility;System;
+StartupWMClass=jmultidisplay-host

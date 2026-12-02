@@ -286,23 +286,19 @@ fn parse_xrandr_outputs(text: &str) -> Vec<XrandrOutput> {
         let mut rect = None;
         for tok in parts {
             // Formato típico xrandr: 1920x1080+0+0
-            if let Some((wh, xy)) = tok.split_once('+') {
-                if let Some((w_s, h_s)) = wh.split_once('x') {
-                    if let Some((x_s, y_s)) = xy.split_once('+') {
-                        if let (Ok(w), Ok(h), Ok(x), Ok(y)) = (
+            if let Some((wh, xy)) = tok.split_once('+')
+                && let Some((w_s, h_s)) = wh.split_once('x')
+                    && let Some((x_s, y_s)) = xy.split_once('+')
+                        && let (Ok(w), Ok(h), Ok(x), Ok(y)) = (
                             w_s.parse::<i32>(),
                             h_s.parse::<i32>(),
                             x_s.parse::<i32>(),
                             y_s.parse::<i32>(),
-                        ) {
-                            if w > 0 && h > 0 {
+                        )
+                            && w > 0 && h > 0 {
                                 rect = Some((x, y, w, h));
                                 break;
                             }
-                        }
-                    }
-                }
-            }
         }
         out.push(XrandrOutput {
             name: name.to_string(),
@@ -325,11 +321,10 @@ fn find_evdi_drm_connectors() -> HashSet<String> {
         let Some(name) = fname.to_str() else { continue };
         if name.starts_with("card") && !name.contains('-') {
             let uevent = entry.path().join("device/uevent");
-            if let Ok(txt) = fs::read_to_string(uevent) {
-                if txt.lines().any(|l| l.trim() == "DRIVER=evdi") {
+            if let Ok(txt) = fs::read_to_string(uevent)
+                && txt.lines().any(|l| l.trim() == "DRIVER=evdi") {
                     card_prefixes.push(format!("{name}-"));
                 }
-            }
         }
     }
     if card_prefixes.is_empty() {
@@ -503,24 +498,57 @@ fn query_wlrrandr_outputs() -> Vec<(String, (i32, i32, i32, i32))> {
     res
 }
 
+fn kscreen_output_is_enabled(o: &serde_json::Value) -> bool {
+    if let Some(enabled) = o.get("enabled").and_then(|v| v.as_bool()) {
+        return enabled;
+    }
+    // En Plasma 6 las salidas virtuales del portal omiten `"enabled"` cuando están activas.
+    let connected = o.get("connected").and_then(|v| v.as_bool()) != Some(false);
+    let w = o.pointer("/size/width").and_then(|v| v.as_i64()).unwrap_or(0);
+    let h = o.pointer("/size/height").and_then(|v| v.as_i64()).unwrap_or(0);
+    connected && w > 0 && h > 0
+}
+
+fn find_kscreen_portal_output(
+    json: &serde_json::Value,
+    before: &HashSet<String>,
+) -> Option<String> {
+    let outputs = json.get("outputs")?.as_array()?;
+    // 1) Salida habilitada nueva que no existía antes de abrir el portal.
+    for o in outputs {
+        let enabled = kscreen_output_is_enabled(o);
+        let rep = o.get("replicationSource").and_then(|v| v.as_i64()).unwrap_or(0);
+        let name = o.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        if enabled && rep == 0 && !before.contains(name) && !name.is_empty() {
+            return Some(name.to_string());
+        }
+    }
+    // 2) Respaldo: cualquier salida Virtual-* activa no espejada.
+    for o in outputs {
+        let enabled = kscreen_output_is_enabled(o);
+        let rep = o.get("replicationSource").and_then(|v| v.as_i64()).unwrap_or(0);
+        let name = o.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        if enabled && rep == 0 && name.starts_with("Virtual-") {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
 fn list_session_output_names(session: LinuxSession) -> HashSet<String> {
     let mut names = HashSet::new();
     match session {
         LinuxSession::KdeWayland => {
-            if let Ok(out) = Command::new("kscreen-doctor").arg("-j").output() {
-                if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-                    if let Some(outputs) = json.get("outputs").and_then(|v| v.as_array()) {
+            if let Ok(out) = Command::new("kscreen-doctor").arg("-j").output()
+                && let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+                    && let Some(outputs) = json.get("outputs").and_then(|v| v.as_array()) {
                         for o in outputs {
-                            let enabled = o.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
-                            if enabled {
-                                if let Some(n) = o.get("name").and_then(|v| v.as_str()) {
+                            if kscreen_output_is_enabled(o)
+                                && let Some(n) = o.get("name").and_then(|v| v.as_str()) {
                                     names.insert(n.to_string());
                                 }
-                            }
                         }
                     }
-                }
-            }
         }
         LinuxSession::Hyprland => {
             for (n, _) in query_hyprland_monitors() {
@@ -547,26 +575,7 @@ fn find_portal_output_now(session: LinuxSession, before: &HashSet<String>) -> Op
         LinuxSession::KdeWayland => {
             let out = Command::new("kscreen-doctor").arg("-j").output().ok()?;
             let json = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok()?;
-            let outputs = json.get("outputs")?.as_array()?;
-            // 1) Salida habilitada nueva que no existía antes de abrir el portal.
-            for o in outputs {
-                let enabled = o.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
-                let rep = o.get("replicationSource").and_then(|v| v.as_i64()).unwrap_or(0);
-                let name = o.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                if enabled && rep == 0 && !before.contains(name) && !name.is_empty() {
-                    return Some(name.to_string());
-                }
-            }
-            // 2) Respaldo: cualquier salida Virtual-* activa no espejada.
-            for o in outputs {
-                let enabled = o.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
-                let rep = o.get("replicationSource").and_then(|v| v.as_i64()).unwrap_or(0);
-                let name = o.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                if enabled && rep == 0 && name.starts_with("Virtual-") {
-                    return Some(name.to_string());
-                }
-            }
-            None
+            find_kscreen_portal_output(&json, before)
         }
         LinuxSession::Hyprland | LinuxSession::Sway | LinuxSession::Wlroots => {
             let current = list_session_output_names(session);
@@ -737,8 +746,8 @@ impl VirtualDisplay {
                 }
             }
             Err(portal_err) => {
-                if matches!(session, LinuxSession::Hyprland | LinuxSession::Sway) {
-                    if let Ok((headless, out_name)) =
+                if matches!(session, LinuxSession::Hyprland | LinuxSession::Sway)
+                    && let Ok((headless, out_name)) =
                         create_wlroots_headless(session, width, height, pos)
                     {
                         match Self::spawn_portal_inner(
@@ -759,7 +768,6 @@ impl VirtualDisplay {
                             }
                         }
                     }
-                }
                 if session == LinuxSession::KdeWayland {
                     eprintln!(
                         "Aviso: portal ScreenCast no disponible ({portal_err}); usando respaldo krfb-virtualmonitor"
@@ -855,15 +863,12 @@ impl VirtualDisplay {
             return Err(format!("Start cancelado o fallido (code={code})"));
         }
 
-        if source_types == 4 {
-            if let Some(val) = res_start.get("restore_token") {
-                if let Ok(rt) = val.try_clone().and_then(String::try_from) {
-                    if !rt.is_empty() {
+        if source_types == 4
+            && let Some(val) = res_start.get("restore_token")
+                && let Ok(rt) = val.try_clone().and_then(String::try_from)
+                    && !rt.is_empty() {
                         save_portal_token(&rt);
                     }
-                }
-            }
-        }
 
         let streams_val = res_start
             .get("streams")
@@ -906,14 +911,13 @@ impl VirtualDisplay {
                 .get("size")
                 .and_then(|v| v.try_clone().ok())
                 .and_then(|v| <(i32, i32)>::try_from(v).ok());
-            if let (Some((px, py)), Some((sw, sh))) = (stream_pos, stream_size) {
-                if sw > 0 && sh > 0 {
+            if let (Some((px, py)), Some((sw, sh))) = (stream_pos, stream_size)
+                && sw > 0 && sh > 0 {
                     layout.virt_x = px;
                     layout.virt_y = py;
                     layout.virt_w = sw;
                     layout.virt_h = sh;
                 }
-            }
         }
 
         println!(
@@ -1260,7 +1264,10 @@ impl VirtualDisplay {
                     .stderr(Stdio::null())
                     .status();
                 // Re-vincula la pantalla táctil en KWin al nombre real de la salida recién detectada.
-                let _ = bind_kwin_touchscreen_output("jmultidisplay-touch", &out_name);
+                match bind_kwin_touchscreen_output("jmultidisplay-touch", &out_name) {
+                    Some(ev) => println!("Input táctil vinculado en KWin: {ev} -> {out_name}"),
+                    None => eprintln!("Aviso: no se pudo vincular el input táctil a {out_name} en KWin"),
+                }
             } else {
                 position_wlroots_output(session, &out_name, target);
             }
@@ -1358,11 +1365,11 @@ fn collect_other_rects(session: LinuxSession, virt_name: &str) -> Vec<(i32, i32,
     let mut rects = Vec::new();
     match session {
         LinuxSession::KdeWayland => {
-            if let Ok(out) = Command::new("kscreen-doctor").arg("-j").output() {
-                if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-                    if let Some(outputs) = json.get("outputs").and_then(|v| v.as_array()) {
+            if let Ok(out) = Command::new("kscreen-doctor").arg("-j").output()
+                && let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+                    && let Some(outputs) = json.get("outputs").and_then(|v| v.as_array()) {
                         for o in outputs {
-                            let enabled = o.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                            let enabled = kscreen_output_is_enabled(o);
                             let rep = o.get("replicationSource").and_then(|v| v.as_i64()).unwrap_or(0);
                             let name = o.get("name").and_then(|v| v.as_str()).unwrap_or("");
                             if !enabled || rep != 0 || name == virt_name {
@@ -1377,17 +1384,14 @@ fn collect_other_rects(session: LinuxSession, virt_name: &str) -> Vec<(i32, i32,
                             }
                         }
                     }
-                }
-            }
         }
         LinuxSession::X11 => {
             if let Ok(out) = Command::new("xrandr").arg("--query").output() {
                 for o in parse_xrandr_outputs(&String::from_utf8_lossy(&out.stdout)) {
-                    if o.name != virt_name {
-                        if let Some(r) = o.rect {
+                    if o.name != virt_name
+                        && let Some(r) = o.rect {
                             rects.push(r);
                         }
-                    }
                 }
             }
         }
@@ -1578,19 +1582,16 @@ fn find_uinput_event_name(device_name: &str) -> Option<String> {
     let entries = fs::read_dir("/sys/devices/virtual/input").ok()?;
     for entry in entries.flatten() {
         let name_path = entry.path().join("name");
-        if let Ok(content) = fs::read_to_string(&name_path) {
-            if content.trim() == device_name {
-                if let Ok(subs) = fs::read_dir(entry.path()) {
+        if let Ok(content) = fs::read_to_string(&name_path)
+            && content.trim() == device_name
+                && let Ok(subs) = fs::read_dir(entry.path()) {
                     for sub in subs.flatten() {
-                        if let Some(s) = sub.file_name().to_str() {
-                            if s.starts_with("event") {
+                        if let Some(s) = sub.file_name().to_str()
+                            && s.starts_with("event") {
                                 return Some(s.to_string());
                             }
-                        }
                     }
                 }
-            }
-        }
     }
     None
 }
@@ -2012,5 +2013,42 @@ VIRTUAL1 disconnected (normal left inverted right x axis y axis)
 
         let b = compute_layout_from_rects(&others, 1736, 1088, DisplayPosition::Bottom);
         assert_eq!((b.virt_x, b.virt_y, b.total_w, b.total_h), (0, 1080, 1920, 2168));
+    }
+
+    #[test]
+    fn detects_plasma6_portal_output_without_enabled_field() {
+        let json: serde_json::Value = serde_json::json!({
+            "outputs": [
+                {
+                    "name": "Virtual-virtual-xdp-kde-org.kde.konsole",
+                    "connected": true,
+                    "replicationSource": 0,
+                    "pos": {"x": 1920, "y": 0},
+                    "size": {"width": 1088, "height": 1736}
+                },
+                {
+                    "name": "Virtual-1",
+                    "connected": true,
+                    "enabled": false,
+                    "replicationSource": 3,
+                    "pos": {"x": 1920, "y": 0},
+                    "size": {"width": 1024, "height": 768}
+                },
+                {
+                    "name": "eDP-1",
+                    "connected": true,
+                    "enabled": true,
+                    "replicationSource": 0,
+                    "pos": {"x": 0, "y": 0},
+                    "size": {"width": 1920, "height": 1080}
+                }
+            ]
+        });
+        let mut before = HashSet::new();
+        before.insert("eDP-1".to_string());
+        assert_eq!(
+            find_kscreen_portal_output(&json, &before),
+            Some("Virtual-virtual-xdp-kde-org.kde.konsole".to_string())
+        );
     }
 }

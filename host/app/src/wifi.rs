@@ -130,12 +130,9 @@ pub fn load_or_generate_tls_identity(local_ip: &str) -> Result<TlsIdentity, Stri
 
 pub fn generate_ephemeral_pin() -> String {
     let mut bytes = [0u8; 4];
-    #[cfg(unix)]
-    if let Ok(mut f) = fs::File::open("/dev/urandom") {
-        if f.read_exact(&mut bytes).is_ok() {
-            let n = u32::from_le_bytes(bytes) % 1_000_000;
-            return format!("{n:06}");
-        }
+    if SystemRandom::new().fill(&mut bytes).is_ok() {
+        let n = u32::from_le_bytes(bytes) % 1_000_000;
+        return format!("{n:06}");
     }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -176,6 +173,9 @@ impl PinRateLimiter {
 
     pub fn record_failure(&mut self, ip: IpAddr) -> u32 {
         let now = Instant::now();
+        if self.failures.len() > 256 {
+            self.failures.retain(|_, (_, last)| last.elapsed() < LOCKOUT_DURATION);
+        }
         let entry = self.failures.entry(ip).or_insert((0, now));
         if entry.1.elapsed() >= LOCKOUT_DURATION {
             *entry = (1, now);
@@ -192,15 +192,12 @@ impl PinRateLimiter {
 }
 
 pub fn detect_local_ipv4() -> String {
-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("8.8.8.8:80").is_ok() {
-            if let Ok(addr) = sock.local_addr() {
-                if !addr.ip().is_loopback() {
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0")
+        && sock.connect("8.8.8.8:80").is_ok()
+            && let Ok(addr) = sock.local_addr()
+                && !addr.ip().is_loopback() {
                     return addr.ip().to_string();
                 }
-            }
-        }
-    }
     "127.0.0.1".to_string()
 }
 
@@ -293,7 +290,7 @@ impl TransportWriter {
         .encode();
         match self {
             Self::Plain(m) => {
-                let mut s = m.lock().unwrap();
+                let mut s = m.lock().unwrap_or_else(|e| e.into_inner());
                 s.write_all(&header)?;
                 if !payload.is_empty() {
                     s.write_all(payload)?;
@@ -301,7 +298,7 @@ impl TransportWriter {
                 Ok(())
             }
             Self::Tls(m) => {
-                let mut s = m.lock().unwrap();
+                let mut s = m.lock().unwrap_or_else(|e| e.into_inner());
                 s.write_all(&header)?;
                 if !payload.is_empty() {
                     s.write_all(payload)?;
@@ -368,14 +365,14 @@ impl TransportReader {
         // Lectura no-bloqueante puntual para no retener el Mutex frente a write_frame.
         let res = match &self.writer {
             TransportWriter::Plain(m) => {
-                let mut s = m.lock().unwrap();
+                let mut s = m.lock().unwrap_or_else(|e| e.into_inner());
                 let _ = s.set_nonblocking(true);
                 let r = s.read(&mut tmp);
                 let _ = s.set_nonblocking(false);
                 r
             }
             TransportWriter::Tls(m) => {
-                let mut s = m.lock().unwrap();
+                let mut s = m.lock().unwrap_or_else(|e| e.into_inner());
                 let _ = s.sock.set_nonblocking(true);
                 let r = s.read(&mut tmp);
                 let _ = s.sock.set_nonblocking(false);
@@ -430,7 +427,7 @@ pub fn accept_tls_and_authenticate(
     peer_ip: IpAddr,
     limiter: &Arc<Mutex<PinRateLimiter>>,
 ) -> Result<(TransportWriter, TransportReader), String> {
-    if limiter.lock().unwrap().is_blocked(peer_ip) {
+    if limiter.lock().unwrap_or_else(|e| e.into_inner()).is_blocked(peer_ip) {
         return Err(format!("IP bloqueada temporalmente por demasiados PIN inválidos: {peer_ip}"));
     }
 
@@ -458,13 +455,13 @@ pub fn accept_tls_and_authenticate(
     }
 
     if !verify_pin_ct(expected_pin, &payload) {
-        let count = limiter.lock().unwrap().record_failure(peer_ip);
+        let count = limiter.lock().unwrap_or_else(|e| e.into_inner()).record_failure(peer_ip);
         let _ = writer.write_frame(FrameType::AuthResult, 0, &[0]);
         writer.shutdown();
         return Err(format!("PIN inválido desde {peer_ip} (intento {count}/{MAX_PIN_ATTEMPTS})"));
     }
 
-    limiter.lock().unwrap().record_success(peer_ip);
+    limiter.lock().unwrap_or_else(|e| e.into_inner()).record_success(peer_ip);
     writer
         .write_frame(FrameType::AuthResult, 0, &[1])
         .map_err(|e| format!("error enviando AUTH_RESULT: {e}"))?;
@@ -536,17 +533,16 @@ impl UdpVideoSender {
             wire.extend_from_slice(&plain);
 
             let (nonce_slice, payload_slice) = wire.split_at_mut(12);
-            let mut ct_buf = payload_slice.to_vec();
-            self.aead
-                .seal_in_place_append_tag(
+            let tag = self
+                .aead
+                .seal_in_place_separate_tag(
                     Nonce::try_assume_unique_for_key(nonce_slice)
                         .map_err(|_| std::io::Error::other("nonce inválido"))?,
                     Aad::empty(),
-                    &mut ct_buf,
+                    payload_slice,
                 )
                 .map_err(|_| std::io::Error::other("error cifrando fragmento UDP"))?;
-            wire.truncate(12);
-            wire.extend_from_slice(&ct_buf);
+            wire.extend_from_slice(tag.as_ref());
 
             self.sock.send(&wire)?;
             if step_us > 0 && idx + 1 < shards.len() && idx % 3 == 2 {
@@ -581,6 +577,9 @@ mod tests {
         assert!(verify_pin_ct("123456", b"123456"));
         assert!(!verify_pin_ct("123456", b"123457"));
         assert!(!verify_pin_ct("123456", b"12345"));
+        let pin = generate_ephemeral_pin();
+        assert_eq!(pin.len(), 6);
+        assert!(pin.bytes().all(|b| b.is_ascii_digit()));
         let _ = fs::remove_dir_all(&dir);
     }
 

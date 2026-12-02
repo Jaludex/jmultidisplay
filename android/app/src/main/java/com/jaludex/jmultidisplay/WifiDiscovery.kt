@@ -4,8 +4,9 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
-import java.net.Inet4Address
 import java.util.concurrent.CopyOnWriteArrayList
 
 data class DiscoveredHost(
@@ -28,6 +29,7 @@ class WifiDiscovery(
     private val wifiMgr = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     private var multicastLock: WifiManager.MulticastLock? = null
     private val hosts = CopyOnWriteArrayList<DiscoveredHost>()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var discoveryListener: NsdManager.DiscoveryListener? = null
 
     fun start() {
@@ -57,7 +59,7 @@ class WifiDiscovery(
                         override fun onServiceResolved(resolved: NsdServiceInfo) {
                             @Suppress("DEPRECATION")
                             val addr = resolved.host ?: return
-                            val ip = if (addr is Inet4Address) addr.hostAddress else addr.hostAddress
+                            val ip = addr.hostAddress
                             if (ip.isNullOrBlank()) return
                             val fpBytes = resolved.attributes["fp"]
                             val fp = fpBytes?.toString(Charsets.UTF_8)
@@ -72,7 +74,8 @@ class WifiDiscovery(
                             )
                             hosts.removeAll { it.host == item.host && it.port == item.port }
                             hosts.add(item)
-                            onHostsChanged(hosts.toList())
+                            val snapshot = hosts.toList()
+                            mainHandler.post { onHostsChanged(snapshot) }
                         }
                     },
                 )
@@ -80,7 +83,8 @@ class WifiDiscovery(
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
                 hosts.removeAll { it.serviceName == serviceInfo.serviceName }
-                onHostsChanged(hosts.toList())
+                val snapshot = hosts.toList()
+                mainHandler.post { onHostsChanged(snapshot) }
             }
 
             override fun onDiscoveryStopped(serviceType: String) = Unit

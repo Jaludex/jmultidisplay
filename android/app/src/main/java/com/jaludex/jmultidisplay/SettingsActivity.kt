@@ -1,10 +1,12 @@
 package com.jaludex.jmultidisplay
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -331,7 +335,8 @@ private fun WirelessConnectionScreen(
             certFingerprint = item.fingerprint
         }
         useTls = true
-        selectedLabel = "${item.serviceName} (${item.host}:${item.port})"
+        val fpHint = if (item.fingerprint.length >= 12) " · fp:${item.fingerprint.take(12)}…" else ""
+        selectedLabel = "${item.serviceName} (${item.host}:${item.port}$fpHint)"
         errorMsg = null
     }
 
@@ -476,6 +481,14 @@ private fun GeneralSettingsScreen(
     var allowHevc by remember { mutableStateOf(initial.allowHevc) }
     var keepScreenOn by remember { mutableStateOf(initial.keepScreenOn) }
     val noneText = stringResource(R.string.settings_none)
+    val context = LocalContext.current
+    val appVersion = remember(context) {
+        try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.1.0"
+        } catch (_: Exception) {
+            "0.1.0"
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -510,6 +523,68 @@ private fun GeneralSettingsScreen(
                     text = "H.265 (HEVC): " + (hevcCaps?.let { "${it.codecName} (${it.maxWidth}x${it.maxHeight})" } ?: noneText),
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.about_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_logo),
+                        contentDescription = stringResource(R.string.app_name),
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "${stringResource(R.string.app_name)} v$appVersion",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = stringResource(R.string.about_author),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.about_description),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = stringResource(R.string.about_license),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = "${stringResource(R.string.about_credits_title)}: ${stringResource(R.string.about_credits_body)}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://github.com/Jaludex/jmultidisplay"),
+                                ),
+                            )
+                        } catch (_: Exception) {
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.about_repo_label))
+                }
             }
         }
 
