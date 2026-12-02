@@ -90,7 +90,7 @@ Lista viva de tareas agrupadas por fase. Si una tarea queda a medias, registrar 
 - [x] Windows: instalador MSI único sin pasos manuales para el usuario final (`packaging/windows/jmultidisplay.wxs` + `build-msi.ps1` + `vdd_settings.default.xml` con WiX 7.0.1, MttVDD + `pnputil`, desinstalador `UninstallMttVddDriver`, claves `HKLM\SOFTWARE\MikeTheTech\VirtualDisplayDriver`, runtime mínimo GStreamer MSVC, `adb.exe` y soporte `--gui` en `main.rs`; generado y validado `dist/windows/JMultiDisplay-0.1.0-x64.msi` en Windows 11).
 - [x] Android: APK firmado para distribución (`signingConfigs.release` en `android/app/build.gradle.kts`, `packaging/android/build-release.sh` → `dist/android/app-release.apk` verificado con `apksigner`).
 - [x] **Versiones portables de escritorio:** empaquetado portable sin instalador para Windows (`packaging/windows/build-portable.ps1` → `dist/windows/JMultiDisplay-0.1.0-win-x64-portable.zip` verificado con `JMultiDisplay.cmd`, `adb.exe`, GStreamer mínimo, `mttvdd` opcional y licencias) y Linux (`packaging/linux/build-portable.sh` → `.tar.gz` con `jmultidisplay.sh`, `.desktop`, regla `udev`, iconos y licencias; pendiente ejecución en Linux/CI).
-- [ ] **CI/CD (GitHub Actions):** automatizar builds y releases multiplataforma (Linux, Windows MSI y Android APK firmado) al publicar tags tras las pruebas manuales.
+- [x] **CI/CD (GitHub Actions):** automatizar builds y releases multiplataforma (`.github/workflows/ci.yml` en `push` a `main`/`develop` para host Linux/Windows + Android, y `.github/workflows/release.yml` en tags `v*` para Linux `.rpm`/`.tar.gz`, Windows `.msi`/`.zip`, Android `.apk` y `SHA256SUMS.txt`).
 - [x] **Logos, créditos y metadatos de las aplicaciones:** logo fuente en `assets/logo-source.png`, iconos adaptativos con fondo blanco (`#FFFFFF`) y tarjeta Acerca de/créditos en Android (`MainActivity`, `SettingsActivity`), iconos `.ico`/bandeja/Slint + sección Acerca de en host (`host/app/assets/`, `build.rs`, `gui.rs`), e iconos `hicolor` + `.desktop` en `packaging/linux/`.
 
 ## F8. Cierre de producto y lanzamiento 1.0.0
@@ -129,6 +129,5 @@ Orden sugerido (la versión, el changelog y la web van al final).
 
 ### Siguientes pasos
 
-1. **CI/CD (GitHub Actions):** automatizar tests/clippy/builds multiplataforma y publicación de artefactos (Linux `.rpm`/`.tar.gz`, Windows `.msi`/`.zip` y Android `.apk`).
-2. **F8 (cierre 1.0.0):** `README.md` completo, bump de versión a `1.0.0`, `CHANGELOG.md` y web del proyecto.
-3. **Pruebas opcionales pendientes en vivo:** X11 (`xrandr`/`evdi`), GNOME Wayland, Hyprland/Sway, VA-API/QuickSync Linux y AMD AMF / QuickSync Windows con captura real.
+1. **F8 (cierre 1.0.0):** `README.md` completo, bump de versión a `1.0.0`, `CHANGELOG.md` y web del proyecto.
+2. **Pruebas opcionales pendientes en vivo:** X11 (`xrandr`/`evdi`), GNOME Wayland, Hyprland/Sway, VA-API/QuickSync Linux y AMD AMF / QuickSync Windows con captura real.

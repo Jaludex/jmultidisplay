@@ -1,3 +1,5 @@
+%{!?_udevrulesdir: %global _udevrulesdir /usr/lib/udev/rules.d}
+
 Name:           jmultidisplay
 Version:        0.1.0
 Release:        1%{?dist}
