@@ -121,13 +121,12 @@ fn ensure_vdd_resolution(
 
     if let (Some(s), Some(e)) = (updated.find("<count>"), updated.find("</count>")) {
         let start = s + "<count>".len();
-        if start <= e {
-            if let Ok(cur) = updated[start..e].trim().parse::<u32>() {
-                if cur < min_count {
-                    updated.replace_range(start..e, &min_count.to_string());
-                    changed = true;
-                }
-            }
+        if start <= e
+            && let Ok(cur) = updated[start..e].trim().parse::<u32>()
+            && cur < min_count
+        {
+            updated.replace_range(start..e, &min_count.to_string());
+            changed = true;
         }
     }
 
@@ -139,14 +138,14 @@ fn ensure_vdd_resolution(
         .filter_map(|blk| blk.split("</resolution>").next())
         .any(|blk| blk.contains(&w_tag) && blk.contains(&h_tag));
 
-    if !has_res {
-        if let Some(idx) = updated.rfind("</resolutions>") {
-            let entry = format!(
-                "    <resolution>\r\n      <width>{width}</width>\r\n      <height>{height}</height>\r\n      <refresh_rate>60</refresh_rate>\r\n    </resolution>\r\n  "
-            );
-            updated.insert_str(idx, &entry);
-            changed = true;
-        }
+    if !has_res
+        && let Some(idx) = updated.rfind("</resolutions>")
+    {
+        let entry = format!(
+            "    <resolution>\r\n      <width>{width}</width>\r\n      <height>{height}</height>\r\n      <refresh_rate>60</refresh_rate>\r\n    </resolution>\r\n  "
+        );
+        updated.insert_str(idx, &entry);
+        changed = true;
     }
 
     changed.then_some(updated)
@@ -400,12 +399,12 @@ fn ensure_mode_and_commit(
         } else {
             for _ in 0..30 {
                 thread::sleep(Duration::from_millis(150));
-                if let Some((name, wide)) = find_vdd_device(exclude) {
-                    if has_display_mode(&wide, width, height) {
-                        *device_name = name;
-                        *device_wide = wide;
-                        break;
-                    }
+                if let Some((name, wide)) = find_vdd_device(exclude)
+                    && has_display_mode(&wide, width, height)
+                {
+                    *device_name = name;
+                    *device_wide = wide;
+                    break;
                 }
             }
         }
@@ -796,11 +795,11 @@ impl InputInjector {
 
 impl Drop for InputInjector {
     fn drop(&mut self) {
-        if let Self::Touch { device, .. } = self {
-            if *device != 0 {
-                unsafe {
-                    DestroySyntheticPointerDevice(*device as HSYNTHETICPOINTERDEVICE);
-                }
+        if let Self::Touch { device, .. } = self
+            && *device != 0
+        {
+            unsafe {
+                DestroySyntheticPointerDevice(*device as HSYNTHETICPOINTERDEVICE);
             }
         }
     }
