@@ -1,16 +1,20 @@
 :root {
-  --bg: #111318;
-  --surface: #1b1f27;
-  --surface-alt: #151921;
-  --border: #2a3140;
+  --bg: #101319;
+  --surface: #181c24;
+  --surface-alt: #141820;
+  --bezel: #0b0d12;
+  --border: #2a3242;
+  --border-active: #3b82f6;
   --text: #f3f4f6;
   --muted: #b4bcc8;
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
   --green: #10b981;
   --focus: #60a5fa;
-  --radius: 12px;
-  --max-w: 1040px;
+  --radius: 14px;
+  --max-w: 1120px;
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 *,
@@ -33,9 +37,13 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, sans-serif;
+  font-family: var(--font-body);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-display);
 }
 
 a {
@@ -86,7 +94,7 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  min-height: 64px;
+  min-height: 66px;
 }
 
 .brand {
@@ -94,8 +102,9 @@ a:hover {
   align-items: center;
   gap: 0.65rem;
   color: var(--text);
+  font-family: var(--font-display);
   font-weight: 700;
-  font-size: 1.05rem;
+  font-size: 1.08rem;
 }
 
 .brand:hover {
@@ -105,16 +114,35 @@ a:hover {
 .nav-actions {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0.85rem;
 }
 
 .nav-link {
   color: var(--muted);
-  font-size: 0.95rem;
+  font-size: 0.94rem;
 }
 
 .nav-link:hover {
   color: var(--text);
+}
+
+.github-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.github-btn:hover {
+  background: #222834;
+  text-decoration: none;
 }
 
 .lang-toggle {
@@ -129,8 +157,8 @@ a:hover {
   background: transparent;
   border: 0;
   color: var(--muted);
-  padding: 0.35rem 0.65rem;
-  font-size: 0.85rem;
+  padding: 0.38rem 0.65rem;
+  font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -140,52 +168,287 @@ a:hover {
   color: #ffffff;
 }
 
-/* Hero */
+/* Asymmetric Hero Stage: Monitor (left) + Phone (right) */
 .hero {
-  padding: 3.25rem 0 2.5rem;
-  text-align: center;
+  padding: 2.75rem 0 2.5rem;
 }
 
-.hero-badge {
-  display: inline-block;
-  padding: 0.25rem 0.75rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
+.desktop-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.5rem;
+  align-items: stretch;
+  --stage-glow: 0;
+  --sx: 50%;
+  --sy: 50%;
+}
+
+@media (min-width: 880px) {
+  .desktop-stage {
+    grid-template-columns: minmax(0, 1.42fr) auto minmax(0, 0.92fr);
+    gap: 0.85rem;
+    align-items: center;
+  }
+}
+
+.monitor-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.monitor-frame,
+.phone-frame {
+  position: relative;
+  width: 100%;
+  background: var(--bezel);
+  border: 1.5px solid var(--border);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+  overflow: hidden;
+}
+
+.monitor-frame {
+  border-radius: 16px;
+  padding: 10px 10px 14px;
+}
+
+.phone-frame {
+  border-radius: 28px;
+  padding: 12px 10px 14px;
+}
+
+.monitor-frame.is-active,
+.phone-frame.is-active {
+  border-color: var(--border-active);
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.35), 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+.monitor-screen,
+.phone-screen {
+  position: relative;
   background: var(--surface);
-  color: var(--green);
-  font-size: 0.82rem;
-  font-weight: 600;
-  margin-bottom: 1rem;
+  border: 1px solid #222938;
+  border-radius: 10px;
+  overflow: hidden;
 }
 
-.hero h1 {
-  margin: 0 0 0.75rem;
-  font-size: clamp(2rem, 4vw, 2.75rem);
-  line-height: 1.15;
-  letter-spacing: -0.02em;
+.phone-screen {
+  border-radius: 20px;
+}
+
+.monitor-screen::after,
+.phone-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--glow, 0);
+  background: radial-gradient(
+    220px circle at var(--lx, -200px) var(--ly, -200px),
+    rgba(96, 165, 250, 0.16),
+    rgba(16, 185, 129, 0.06) 45%,
+    transparent 75%
+  );
+  transition: opacity 180ms ease;
+}
+
+.device-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.9rem;
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.device-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4b5563;
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.is-active .status-dot {
+  background: var(--green);
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.75);
+}
+
+.phone-notch {
+  width: 64px;
+  height: 5px;
+  border-radius: 999px;
+  background: #2a3242;
+  margin: 0 auto 8px;
+}
+
+.monitor-body {
+  padding: 2rem 1.75rem 2.15rem;
+  text-align: left;
+}
+
+.monitor-body h1 {
+  margin: 0 0 0.85rem;
+  font-size: clamp(1.85rem, 3.2vw, 2.55rem);
+  line-height: 1.14;
+  letter-spacing: -0.025em;
 }
 
 .hero-subtitle {
-  margin: 0 auto 1.75rem;
-  max-width: 650px;
+  margin: 0 0 1.65rem;
+  max-width: 520px;
   color: var(--muted);
-  font-size: 1.08rem;
+  font-size: 1.03rem;
 }
 
 .hero-cta {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.85rem;
-  margin-bottom: 2.5rem;
+  align-items: center;
+  gap: 1rem;
+}
+
+.cursor-hint {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+@media (hover: none) {
+  .cursor-hint {
+    display: none;
+  }
+}
+
+.monitor-neck {
+  width: 64px;
+  height: 22px;
+  background: linear-gradient(180deg, #161b24, #0d1016);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.monitor-base {
+  width: 168px;
+  height: 8px;
+  border-radius: 999px;
+  background: #1d2330;
+  border: 1px solid var(--border);
+}
+
+/* Bridge indicator between PC and Phone */
+.screen-bridge {
+  display: none;
+}
+
+@media (min-width: 880px) {
+  .screen-bridge {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0 0.15rem;
+    color: var(--muted);
+    font-size: 0.72rem;
+    user-select: none;
+  }
+
+  .bridge-track {
+    position: relative;
+    width: 44px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--border);
+  }
+
+  .bridge-dot {
+    position: absolute;
+    top: 50%;
+    left: var(--bridge-x, 12%);
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--focus);
+    transform: translate(-50%, -50%);
+    box-shadow: 0 0 10px rgba(96, 165, 250, 0.8);
+    transition: left 90ms linear;
+  }
+}
+
+/* Phone Download List */
+.phone-body {
+  padding: 1rem;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.phone-heading {
+  margin: 0 0 0.15rem;
+  font-size: 1rem;
+}
+
+.dl-item {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.dl-item:hover {
+  border-color: #3b4760;
+}
+
+.dl-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.dl-top strong {
+  font-size: 0.94rem;
+}
+
+.dl-pkg {
+  font-size: 0.78rem;
+  color: var(--green);
+  font-weight: 600;
+}
+
+.dl-item p {
+  margin: 0;
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+
+.dl-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.84rem;
+  font-weight: 600;
 }
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0.7rem 1.25rem;
-  border-radius: 8px;
+  padding: 0.72rem 1.3rem;
+  border-radius: 9px;
   font-weight: 600;
   font-size: 0.96rem;
   border: 1px solid transparent;
@@ -205,40 +468,6 @@ a:hover {
   background: var(--accent-hover);
 }
 
-.btn-secondary {
-  background: var(--surface);
-  color: var(--text);
-  border-color: var(--border);
-}
-
-.btn-secondary:hover {
-  background: #232833;
-}
-
-.screenshots {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 1.25rem;
-}
-
-.shot-frame {
-  margin: 0;
-  padding: 0.5rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.shot-frame img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  max-height: 340px;
-  border-radius: 6px;
-}
-
 /* Sections */
 .section {
   padding: 2.75rem 0;
@@ -255,10 +484,35 @@ a:hover {
   color: var(--muted);
 }
 
-.grid-3 {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
+.screenshots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 1.25rem;
+}
+
+.shot-frame {
+  margin: 0;
+  padding: 0.6rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.shot-frame img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: 330px;
+  border-radius: 6px;
+}
+
+.shot-frame figcaption {
+  font-size: 0.84rem;
+  color: var(--muted);
 }
 
 .grid-2 {
@@ -271,9 +525,6 @@ a:hover {
   .grid-2 {
     grid-template-columns: repeat(2, 1fr);
   }
-  .grid-3 {
-    grid-template-columns: repeat(3, 1fr);
-  }
 }
 
 .card {
@@ -283,32 +534,18 @@ a:hover {
   padding: 1.25rem;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.45rem;
 }
 
 .card h3 {
   margin: 0;
-  font-size: 1.08rem;
+  font-size: 1.06rem;
 }
 
 .card p {
   margin: 0;
   color: var(--muted);
   font-size: 0.94rem;
-}
-
-.card-meta {
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-
-.card-actions {
-  margin-top: auto;
-  padding-top: 0.6rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  font-size: 0.9rem;
 }
 
 /* Tabs */
@@ -354,10 +591,6 @@ a:hover {
   padding-left: 1.25rem;
   display: grid;
   gap: 0.6rem;
-}
-
-.steps-list li {
-  color: var(--text);
 }
 
 /* Footer */

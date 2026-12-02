@@ -4,8 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>JMultiDisplay — Secondary Display &amp; Multitouch for Android</title>
-  <meta name="description" content="Turn an Android phone or tablet into a secondary virtual display with multitouch input for Linux and Windows over USB or encrypted local WiFi." />
+  <meta name="description" content="Extend your Linux or Windows desktop onto an Android phone or tablet with touchscreen support over USB or WiFi." />
   <link rel="icon" type="image/svg+xml" href="assets/logo-adaptive.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -18,9 +21,15 @@
         <span>JMultiDisplay</span>
       </a>
       <nav class="nav-actions" aria-label="Main navigation">
-        <a class="nav-link" href="#download" data-i18n="navDownload">Download</a>
+        <a class="nav-link" href="#screenshots" data-i18n="navPreview">Preview</a>
         <a class="nav-link" href="#features" data-i18n="navFeatures">Features</a>
         <a class="nav-link" href="#quickstart" data-i18n="navQuickstart">Quick Start</a>
+        <a class="github-btn" href="https://github.com/Jaludex/jmultidisplay" aria-label="GitHub repository">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
         <div class="lang-toggle" role="group" aria-label="Language selector">
           <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
           <button type="button" class="lang-btn" data-lang="es" aria-pressed="false">ES</button>
@@ -32,79 +41,123 @@
   <main id="main">
     <section class="hero">
       <div class="container">
-        <span class="hero-badge" data-i18n="badge">v1.0.0 · GPL-3.0-or-later</span>
-        <h1 data-i18n="heroTitle">Your Android device as a secondary PC display</h1>
-        <p class="hero-subtitle" data-i18n="heroSubtitle">
-          Extend Linux or Windows desktops onto an Android phone or tablet with native multitouch over USB or encrypted local WiFi.
-        </p>
-        <div class="hero-cta">
-          <a class="btn btn-primary" href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="ctaDownload">Download latest release</a>
-          <a class="btn btn-secondary" href="https://github.com/Jaludex/jmultidisplay" data-i18n="ctaGithub">View on GitHub</a>
-        </div>
-        <div class="screenshots">
-          <figure class="shot-frame">
-            <img src="assets/screenshot-host.png" alt="JMultiDisplay desktop host GUI" width="490" height="320" />
-          </figure>
-          <figure class="shot-frame">
-            <img src="assets/screenshot-android.png" alt="JMultiDisplay Android initial screen" width="200" height="320" />
-          </figure>
+        <div class="desktop-stage" id="desktop-stage">
+          <div class="monitor-wrap">
+            <div class="monitor-frame is-active" id="monitor-frame">
+              <div class="monitor-screen" id="monitor-screen">
+                <div class="device-bar">
+                  <span class="device-status"><span class="status-dot" aria-hidden="true"></span><span data-i18n="pcLabel">PC · Main display</span></span>
+                  <span>1920 × 1080</span>
+                </div>
+                <div class="monitor-body">
+                  <h1 data-i18n="heroTitle">Use your Android phone or tablet as a second PC screen</h1>
+                  <p class="hero-subtitle" data-i18n="heroSubtitle">
+                    Extend your Linux or Windows desktop onto Android—drag windows across, use touch gestures, and gain extra workspace over USB or WiFi.
+                  </p>
+                  <div class="hero-cta">
+                    <a class="btn btn-primary" href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="ctaDownload">Download latest release</a>
+                    <span class="cursor-hint" data-i18n="cursorHint">Move your cursor across to the phone →</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="monitor-neck" aria-hidden="true"></div>
+            <div class="monitor-base" aria-hidden="true"></div>
+          </div>
+
+          <div class="screen-bridge" aria-hidden="true">
+            <div class="bridge-track"><span class="bridge-dot" id="bridge-dot"></span></div>
+          </div>
+
+          <aside class="phone-frame" id="phone-frame" aria-label="Downloads">
+            <div class="phone-notch" aria-hidden="true"></div>
+            <div class="phone-screen" id="phone-screen">
+              <div class="device-bar">
+                <span class="device-status"><span class="status-dot" aria-hidden="true"></span><span data-i18n="phoneLabel">Android · Extended</span></span>
+                <span data-i18n="dlShort">Downloads</span>
+              </div>
+              <div class="phone-body" id="download">
+                <h2 class="phone-heading" data-i18n="dlTitle">Get JMultiDisplay</h2>
+
+                <article class="dl-item">
+                  <div class="dl-top">
+                    <strong>Windows 10 / 11</strong>
+                    <span class="dl-pkg">.msi · .zip</span>
+                  </div>
+                  <p data-i18n="winDesc">Installer with everything included or portable zip.</p>
+                  <div class="dl-links">
+                    <a href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="downloadBtn">Download</a>
+                    <a class="doc-setup" data-section="win" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#windows-1011-rust-host" data-i18n="setupGuide">Setup guide</a>
+                  </div>
+                </article>
+
+                <article class="dl-item">
+                  <div class="dl-top">
+                    <strong>Linux (x86_64)</strong>
+                    <span class="dl-pkg">.rpm · .tar.gz</span>
+                  </div>
+                  <p data-i18n="linuxDesc">RPM package or portable archive.</p>
+                  <div class="dl-links">
+                    <a href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="downloadBtn">Download</a>
+                    <a class="doc-setup" data-section="linux" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#linux-rust-host" data-i18n="setupGuide">Setup guide</a>
+                  </div>
+                </article>
+
+                <article class="dl-item">
+                  <div class="dl-top">
+                    <strong>Android 8.0+</strong>
+                    <span class="dl-pkg">.apk</span>
+                  </div>
+                  <p data-i18n="androidDesc">Companion app for phone or tablet.</p>
+                  <div class="dl-links">
+                    <a href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="downloadBtn">Download</a>
+                    <a class="doc-setup" data-section="android" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#android-kotlin--jetpack-compose-client" data-i18n="setupGuide">Setup guide</a>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </aside>
         </div>
       </div>
     </section>
 
-    <section id="download" class="section">
+    <section id="screenshots" class="section">
       <div class="container">
-        <h2 class="section-title" data-i18n="dlTitle">Download</h2>
-        <p class="section-lead" data-i18n="dlLead">Prebuilt installers and portable packages are published on GitHub Releases.</p>
-        <div class="grid-3">
-          <article class="card">
-            <h3>Windows 10 / 11 (x64)</h3>
-            <p data-i18n="winDesc">Single .msi installer (includes MttVDD, minimal GStreamer runtime, and adb) or standalone portable .zip via JMultiDisplay.cmd.</p>
-            <div class="card-actions">
-              <a href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="getMsiZip">Download .msi / .zip</a>
-              <a class="doc-setup" data-section="win" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#windows-1011-rust-host" data-i18n="setupGuide">Setup guide</a>
-            </div>
-          </article>
-          <article class="card">
-            <h3>Linux (x86_64)</h3>
-            <p data-i18n="linuxDesc">RPM package (with .desktop launcher, icons, and udev rule for /dev/uinput) or portable .tar.gz archive.</p>
-            <div class="card-actions">
-              <a href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="getRpmTar">Download .rpm / .tar.gz</a>
-              <a class="doc-setup" data-section="linux" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#linux-rust-host" data-i18n="setupGuide">Setup guide</a>
-            </div>
-          </article>
-          <article class="card">
-            <h3>Android 8.0+ (API 26+)</h3>
-            <p data-i18n="androidDesc">Signed release APK with hardware MediaCodec decoding, USB &amp; WiFi pairing screens, and Jetpack Compose settings.</p>
-            <div class="card-actions">
-              <a href="https://github.com/Jaludex/jmultidisplay/releases/latest" data-i18n="getApk">Download .apk</a>
-              <a class="doc-setup" data-section="android" href="https://github.com/Jaludex/jmultidisplay/blob/main/docs/en/setup.md#android-kotlin--jetpack-compose-client" data-i18n="setupGuide">Setup guide</a>
-            </div>
-          </article>
+        <h2 class="section-title" data-i18n="shotTitle">In practice</h2>
+        <p class="section-lead" data-i18n="shotLead">Clean desktop controls on your PC and a distraction-free screen on Android.</p>
+        <div class="screenshots">
+          <figure class="shot-frame">
+            <img src="assets/screenshot-host.webp" alt="JMultiDisplay desktop host GUI" width="490" height="320" loading="lazy" />
+            <figcaption data-i18n="shotHost">Desktop control panel</figcaption>
+          </figure>
+          <figure class="shot-frame">
+            <img src="assets/screenshot-android.webp" alt="JMultiDisplay Android initial screen" width="200" height="320" loading="lazy" />
+            <figcaption data-i18n="shotAndroid">Android display app</figcaption>
+          </figure>
         </div>
       </div>
     </section>
 
     <section id="features" class="section">
       <div class="container">
-        <h2 class="section-title" data-i18n="featTitle">Features</h2>
-        <p class="section-lead" data-i18n="featLead">Built in Rust, Slint, GStreamer, and Kotlin without cloud dependencies.</p>
+        <h2 class="section-title" data-i18n="featTitle">What it does</h2>
+        <p class="section-lead" data-i18n="featLead">Turn a spare phone or tablet into a genuine second monitor for everyday work.</p>
         <div class="grid-2">
           <article class="card">
-            <h3 data-i18n="f1Title">Native virtual monitors</h3>
-            <p data-i18n="f1Desc">Creates virtual displays via xdg-desktop-portal (KDE/GNOME Wayland), krfb fallback, X11/wlroots on Linux, and MttVDD + DXGI on Windows with gapless positioning.</p>
+            <h3 data-i18n="f1Title">Extended desktop, not just mirroring</h3>
+            <p data-i18n="f1Desc">Drag chats, notes, browsers, or toolbars onto a separate screen to keep your main monitor clear.</p>
           </article>
           <article class="card">
-            <h3 data-i18n="f2Title">USB &amp; encrypted local WiFi</h3>
-            <p data-i18n="f2Desc">Use adb reverse over USB, or switch to LAN WiFi with mDNS discovery, PIN/QR pairing, TLS control, and AES-128-GCM UDP video with XOR-FEC recovery.</p>
+            <h3 data-i18n="f2Title">Connect by USB or WiFi</h3>
+            <p data-i18n="f2Desc">Plug in a USB cable for direct setup, or connect wirelessly over your home WiFi with a pairing PIN.</p>
           </article>
           <article class="card">
-            <h3 data-i18n="f3Title">Hardware H.264 &amp; HEVC</h3>
-            <p data-i18n="f3Desc">Auto-detects NVENC, QuickSync, AMF, Media Foundation, or VA-API (with multithreaded OpenH264 fallback) and negotiates device decoder limits.</p>
+            <h3 data-i18n="f3Title">Smooth, sharp video</h3>
+            <p data-i18n="f3Desc">Automatically picks the best video encoder available on your PC so motion stays fluid without slowing your computer down.</p>
           </article>
           <article class="card">
-            <h3 data-i18n="f4Title">10-finger multitouch &amp; hot rotation</h3>
-            <p data-i18n="f4Desc">Forwards native multitouch (/dev/uinput on Linux, synthetic pointer on Windows) or pointer input, rotates without recreating the display, and saves per-device profiles.</p>
+            <h3 data-i18n="f4Title">Touchscreen &amp; flexible placement</h3>
+            <p data-i18n="f4Desc">Tap, scroll, and zoom with up to 10 fingers, rotate between portrait and landscape anytime, and place the screen on any side.</p>
           </article>
         </div>
       </div>
@@ -113,26 +166,26 @@
     <section id="quickstart" class="section">
       <div class="container">
         <h2 class="section-title" data-i18n="qsTitle">Quick Start</h2>
-        <p class="section-lead" data-i18n="qsLead">Choose your connection method.</p>
+        <p class="section-lead" data-i18n="qsLead">Choose how you want to connect.</p>
 
         <div class="tabs" role="tablist" aria-label="Connection methods">
-          <button id="tab-usb" type="button" class="tab-btn" role="tab" aria-selected="true" aria-controls="panel-usb" data-i18n="tabUsb">USB (ADB)</button>
-          <button id="tab-wifi" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-wifi" tabindex="-1" data-i18n="tabWifi">Local WiFi (LAN)</button>
+          <button id="tab-usb" type="button" class="tab-btn" role="tab" aria-selected="true" aria-controls="panel-usb" data-i18n="tabUsb">USB Cable</button>
+          <button id="tab-wifi" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-wifi" tabindex="-1" data-i18n="tabWifi">WiFi</button>
         </div>
 
         <div id="panel-usb" class="tab-panel" role="tabpanel" aria-labelledby="tab-usb">
           <ol class="steps-list">
-            <li data-i18n="usb1">Enable USB Debugging on your Android device (both apps include a built-in step-by-step guide).</li>
-            <li data-i18n="usb2">Connect the USB cable and accept the debugging authorization prompt on Android.</li>
-            <li data-i18n="usb3">Open JMultiDisplay on your PC, pick position/mode/codec, click Start streaming, and open JMultiDisplay on Android.</li>
+            <li data-i18n="usb1">Turn on USB Debugging on Android (both apps include a built-in step-by-step guide).</li>
+            <li data-i18n="usb2">Plug in your USB cable and tap Allow when Android asks to trust this computer.</li>
+            <li data-i18n="usb3">Open JMultiDisplay on your PC, choose where to place the screen, click Start streaming, and open JMultiDisplay on Android.</li>
           </ol>
         </div>
 
         <div id="panel-wifi" class="tab-panel" role="tabpanel" aria-labelledby="tab-wifi" hidden>
           <ol class="steps-list">
-            <li data-i18n="wifi1">Check Local WiFi (mDNS + TLS + PIN) on the desktop host and click Start streaming to display the pairing PIN.</li>
-            <li data-i18n="wifi2">Open JMultiDisplay on Android and tap Wireless connection to select the discovered host (or enter its IP/port).</li>
-            <li data-i18n="wifi3">Enter the PIN once to authenticate and start encrypted video streaming.</li>
+            <li data-i18n="wifi1">Check Local WiFi in JMultiDisplay on your PC and click Start streaming to see your pairing PIN.</li>
+            <li data-i18n="wifi2">Open JMultiDisplay on Android, tap Wireless connection, and select your PC from the list.</li>
+            <li data-i18n="wifi3">Enter the PIN once to connect and start using your device as a second screen.</li>
           </ol>
         </div>
       </div>
@@ -159,86 +212,92 @@
       var i18n = {
         en: {
           skip: "Skip to content",
-          navDownload: "Download",
+          navPreview: "Preview",
           navFeatures: "Features",
           navQuickstart: "Quick Start",
-          badge: "v1.0.0 · GPL-3.0-or-later",
-          heroTitle: "Your Android device as a secondary PC display",
-          heroSubtitle: "Extend Linux or Windows desktops onto an Android phone or tablet with native multitouch over USB or encrypted local WiFi.",
+          pcLabel: "PC · Main display",
+          phoneLabel: "Android · Extended",
+          dlShort: "Downloads",
+          heroTitle: "Use your Android phone or tablet as a second PC screen",
+          heroSubtitle: "Extend your Linux or Windows desktop onto Android—drag windows across, use touch gestures, and gain extra workspace over USB or WiFi.",
           ctaDownload: "Download latest release",
-          ctaGithub: "View on GitHub",
-          dlTitle: "Download",
-          dlLead: "Prebuilt installers and portable packages are published on GitHub Releases.",
-          winDesc: "Single .msi installer (includes MttVDD, minimal GStreamer runtime, and adb) or standalone portable .zip via JMultiDisplay.cmd.",
-          linuxDesc: "RPM package (with .desktop launcher, icons, and udev rule for /dev/uinput) or portable .tar.gz archive.",
-          androidDesc: "Signed release APK with hardware MediaCodec decoding, USB & WiFi pairing screens, and Jetpack Compose settings.",
-          getMsiZip: "Download .msi / .zip",
-          getRpmTar: "Download .rpm / .tar.gz",
-          getApk: "Download .apk",
+          cursorHint: "Move your cursor across to the phone →",
+          dlTitle: "Get JMultiDisplay",
+          winDesc: "Installer with everything included or portable zip.",
+          linuxDesc: "RPM package or portable archive.",
+          androidDesc: "Companion app for phone or tablet.",
+          downloadBtn: "Download",
           setupGuide: "Setup guide",
-          featTitle: "Features",
-          featLead: "Built in Rust, Slint, GStreamer, and Kotlin without cloud dependencies.",
-          f1Title: "Native virtual monitors",
-          f1Desc: "Creates virtual displays via xdg-desktop-portal (KDE/GNOME Wayland), krfb fallback, X11/wlroots on Linux, and MttVDD + DXGI on Windows with gapless positioning.",
-          f2Title: "USB & encrypted local WiFi",
-          f2Desc: "Use adb reverse over USB, or switch to LAN WiFi with mDNS discovery, PIN/QR pairing, TLS control, and AES-128-GCM UDP video with XOR-FEC recovery.",
-          f3Title: "Hardware H.264 & HEVC",
-          f3Desc: "Auto-detects NVENC, QuickSync, AMF, Media Foundation, or VA-API (with multithreaded OpenH264 fallback) and negotiates device decoder limits.",
-          f4Title: "10-finger multitouch & hot rotation",
-          f4Desc: "Forwards native multitouch (/dev/uinput on Linux, synthetic pointer on Windows) or pointer input, rotates without recreating the display, and saves per-device profiles.",
+          shotTitle: "In practice",
+          shotLead: "Clean desktop controls on your PC and a distraction-free screen on Android.",
+          shotHost: "Desktop control panel",
+          shotAndroid: "Android display app",
+          featTitle: "What it does",
+          featLead: "Turn a spare phone or tablet into a genuine second monitor for everyday work.",
+          f1Title: "Extended desktop, not just mirroring",
+          f1Desc: "Drag chats, notes, browsers, or toolbars onto a separate screen to keep your main monitor clear.",
+          f2Title: "Connect by USB or WiFi",
+          f2Desc: "Plug in a USB cable for direct setup, or connect wirelessly over your home WiFi with a pairing PIN.",
+          f3Title: "Smooth, sharp video",
+          f3Desc: "Automatically picks the best video encoder available on your PC so motion stays fluid without slowing your computer down.",
+          f4Title: "Touchscreen & flexible placement",
+          f4Desc: "Tap, scroll, and zoom with up to 10 fingers, rotate between portrait and landscape anytime, and place the screen on any side.",
           qsTitle: "Quick Start",
-          qsLead: "Choose your connection method.",
-          tabUsb: "USB (ADB)",
-          tabWifi: "Local WiFi (LAN)",
-          usb1: "Enable USB Debugging on your Android device (both apps include a built-in step-by-step guide).",
-          usb2: "Connect the USB cable and accept the debugging authorization prompt on Android.",
-          usb3: "Open JMultiDisplay on your PC, pick position/mode/codec, click Start streaming, and open JMultiDisplay on Android.",
-          wifi1: "Check Local WiFi (mDNS + TLS + PIN) on the desktop host and click Start streaming to display the pairing PIN.",
-          wifi2: "Open JMultiDisplay on Android and tap Wireless connection to select the discovered host (or enter its IP/port).",
-          wifi3: "Enter the PIN once to authenticate and start encrypted video streaming.",
+          qsLead: "Choose how you want to connect.",
+          tabUsb: "USB Cable",
+          tabWifi: "WiFi",
+          usb1: "Turn on USB Debugging on Android (both apps include a built-in step-by-step guide).",
+          usb2: "Plug in your USB cable and tap Allow when Android asks to trust this computer.",
+          usb3: "Open JMultiDisplay on your PC, choose where to place the screen, click Start streaming, and open JMultiDisplay on Android.",
+          wifi1: "Check Local WiFi in JMultiDisplay on your PC and click Start streaming to see your pairing PIN.",
+          wifi2: "Open JMultiDisplay on Android, tap Wireless connection, and select your PC from the list.",
+          wifi3: "Enter the PIN once to connect and start using your device as a second screen.",
           footerCopy: "JMultiDisplay by Jaludex · Licensed under",
           footerProto: "Protocol",
           footerThird: "Third-party licenses"
         },
         es: {
           skip: "Ir al contenido",
-          navDownload: "Descargas",
-          navFeatures: "Características",
+          navPreview: "Vista previa",
+          navFeatures: "Qué ofrece",
           navQuickstart: "Inicio rápido",
-          badge: "v1.0.0 · GPL-3.0-or-later",
-          heroTitle: "Tu dispositivo Android como pantalla secundaria del PC",
-          heroSubtitle: "Extiende el escritorio de Linux o Windows hacia un teléfono o tablet Android con multitáctil nativo por USB o WiFi local cifrado.",
+          pcLabel: "PC · Pantalla principal",
+          phoneLabel: "Android · Extendida",
+          dlShort: "Descargas",
+          heroTitle: "Usa tu teléfono o tablet Android como segunda pantalla del PC",
+          heroSubtitle: "Extiende tu escritorio de Linux o Windows hacia Android: arrastra ventanas, usa gestos táctiles y gana espacio extra por USB o WiFi.",
           ctaDownload: "Descargar última versión",
-          ctaGithub: "Ver en GitHub",
-          dlTitle: "Descargas",
-          dlLead: "Los instaladores y paquetes portables compilados se publican en GitHub Releases.",
-          winDesc: "Instalador único .msi (incluye MttVDD, runtime mínimo de GStreamer y adb) o .zip portable ejecutando JMultiDisplay.cmd.",
-          linuxDesc: "Paquete RPM (con lanzador .desktop, iconos y regla udev para /dev/uinput) o archivo portable .tar.gz.",
-          androidDesc: "APK firmado con decodificación HW MediaCodec, pantallas dedicadas USB/WiFi y ajustes en Jetpack Compose.",
-          getMsiZip: "Descargar .msi / .zip",
-          getRpmTar: "Descargar .rpm / .tar.gz",
-          getApk: "Descargar .apk",
+          cursorHint: "Pasa el cursor hacia el teléfono →",
+          dlTitle: "Descarga JMultiDisplay",
+          winDesc: "Instalador con todo incluido o versión portable en zip.",
+          linuxDesc: "Paquete RPM o archivo portable.",
+          androidDesc: "App compañera para teléfono o tablet.",
+          downloadBtn: "Descargar",
           setupGuide: "Guía de compilación",
-          featTitle: "Características",
-          featLead: "Desarrollado con Rust, Slint, GStreamer y Kotlin sin servicios en la nube.",
-          f1Title: "Monitores virtuales nativos",
-          f1Desc: "Crea pantallas virtuales vía xdg-desktop-portal (KDE/GNOME Wayland), respaldo krfb, X11/wlroots en Linux y MttVDD + DXGI en Windows sin huecos.",
-          f2Title: "USB y WiFi local cifrado",
-          f2Desc: "Usa adb reverse por cable USB o WiFi en LAN con mDNS, emparejamiento PIN/QR, control TLS y video UDP AES-128-GCM con recuperación XOR-FEC.",
-          f3Title: "H.264 y HEVC por hardware",
-          f3Desc: "Detecta NVENC, QuickSync, AMF, Media Foundation o VA-API (respaldo OpenH264 multihilo) y negocia los límites reales del decodificador Android.",
-          f4Title: "Multitáctil 10 dedos y rotación en caliente",
-          f4Desc: "Envía entrada táctil nativa (/dev/uinput en Linux, puntero sintético en Windows) o puntero, rota sin recrear el monitor y guarda perfiles por dispositivo.",
+          shotTitle: "Así se ve",
+          shotLead: "Controles claros en el PC y una pantalla limpia en Android.",
+          shotHost: "Panel de control en PC",
+          shotAndroid: "App de pantalla en Android",
+          featTitle: "Qué hace por ti",
+          featLead: "Convierte una tablet o teléfono que ya tienes en un segundo monitor real para el día a día.",
+          f1Title: "Escritorio extendido, no solo espejo",
+          f1Desc: "Mueve chats, apuntes, navegadores o barras de herramientas a otra pantalla para dejar libre tu monitor principal.",
+          f2Title: "Conéctalo por USB o WiFi",
+          f2Desc: "Enchufa un cable USB para empezar directo, o conéctate sin cables por el WiFi de casa usando un PIN.",
+          f3Title: "Imagen fluida y nítida",
+          f3Desc: "Elige automáticamente la mejor aceleración de tu PC para mantener el video suave sin frenar tu computadora.",
+          f4Title: "Pantalla táctil y ubicación libre",
+          f4Desc: "Toca, haz scroll y zoom con hasta 10 dedos, gira entre vertical u horizontal cuando quieras y colócala en cualquier lado.",
           qsTitle: "Inicio rápido",
-          qsLead: "Elige tu método de conexión.",
-          tabUsb: "USB (ADB)",
-          tabWifi: "WiFi local (LAN)",
-          usb1: "Activa la Depuración USB en tu dispositivo Android (ambas apps incluyen una guía paso a paso).",
-          usb2: "Conecta el cable USB y acepta el aviso de autorización de depuración en Android.",
-          usb3: "Abre JMultiDisplay en tu PC, elige posición/modo/códec, pulsa Iniciar transmisión y abre JMultiDisplay en Android.",
-          wifi1: "Marca WiFi local (mDNS + TLS + PIN) en el host de escritorio y pulsa Iniciar transmisión para ver el PIN.",
-          wifi2: "Abre JMultiDisplay en Android, toca Conexión inalámbrica y selecciona el host detectado (o escribe su IP/puerto).",
-          wifi3: "Introduce el PIN una vez para autenticar y comenzar la transmisión cifrada." ,
+          qsLead: "Elige cómo quieres conectarlo.",
+          tabUsb: "Cable USB",
+          tabWifi: "WiFi",
+          usb1: "Activa la Depuración USB en Android (ambas apps incluyen una guía paso a paso).",
+          usb2: "Conecta el cable USB y acepta el aviso de confianza en la pantalla de Android.",
+          usb3: "Abre JMultiDisplay en tu PC, elige dónde ubicar la pantalla, pulsa Iniciar transmisión y abre JMultiDisplay en Android.",
+          wifi1: "Marca WiFi local en JMultiDisplay en tu PC y pulsa Iniciar transmisión para ver el PIN.",
+          wifi2: "Abre JMultiDisplay en Android, toca Conexión inalámbrica y elige tu PC de la lista.",
+          wifi3: "Escribe el PIN una vez para conectarte y empezar a usar la segunda pantalla.",
           footerCopy: "JMultiDisplay por Jaludex · Licencia",
           footerProto: "Protocolo",
           footerThird: "Licencias de terceros"
@@ -297,6 +356,47 @@
           }
         });
       });
+
+      // Continuous single-desktop cursor effect across Monitor <-> Phone
+      var stage = document.getElementById("desktop-stage");
+      var monFrame = document.getElementById("monitor-frame");
+      var phoneFrame = document.getElementById("phone-frame");
+      var monScreen = document.getElementById("monitor-screen");
+      var phoneScreen = document.getElementById("phone-screen");
+      var bridgeDot = document.getElementById("bridge-dot");
+      var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      var finePointer = window.matchMedia("(pointer: fine)").matches;
+
+      if (stage && finePointer && !reducedMotion) {
+        stage.addEventListener("pointermove", function (e) {
+          var sr = stage.getBoundingClientRect();
+          var mr = monScreen.getBoundingClientRect();
+          var pr = phoneScreen.getBoundingClientRect();
+
+          monScreen.style.setProperty("--lx", (e.clientX - mr.left) + "px");
+          monScreen.style.setProperty("--ly", (e.clientY - mr.top) + "px");
+          monScreen.style.setProperty("--glow", "1");
+
+          phoneScreen.style.setProperty("--lx", (e.clientX - pr.left) + "px");
+          phoneScreen.style.setProperty("--ly", (e.clientY - pr.top) + "px");
+          phoneScreen.style.setProperty("--glow", "1");
+
+          var pct = Math.max(8, Math.min(92, ((e.clientX - sr.left) / sr.width) * 100));
+          if (bridgeDot) bridgeDot.style.setProperty("--bridge-x", pct + "%");
+
+          var onPhone = e.clientX >= pr.left - 18;
+          monFrame.classList.toggle("is-active", !onPhone);
+          phoneFrame.classList.toggle("is-active", onPhone);
+        });
+
+        stage.addEventListener("pointerleave", function () {
+          monScreen.style.setProperty("--glow", "0");
+          phoneScreen.style.setProperty("--glow", "0");
+          monFrame.classList.add("is-active");
+          phoneFrame.classList.remove("is-active");
+          if (bridgeDot) bridgeDot.style.setProperty("--bridge-x", "12%");
+        });
+      }
 
       var initialLang = (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
       setLang(initialLang);
