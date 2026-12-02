@@ -129,7 +129,7 @@ To build the release APK (`dist/android/`):
 ./packaging/android/build-release.sh
 ```
 
-If `android/keystore.properties` (git-ignored) or the environment variables `JMD_KEYSTORE_PATH`, `JMD_KEYSTORE_PASSWORD`, `JMD_KEY_ALIAS`, and `JMD_KEY_PASSWORD` are set, the APK is signed automatically (`app-release.apk`); otherwise `app-release-unsigned.apk` is generated:
+If `android/keystore.properties` (git-ignored) or the environment variables `JMD_KEYSTORE_PATH`, `JMD_KEYSTORE_PASSWORD`, `JMD_KEY_ALIAS`, and `JMD_KEY_PASSWORD` are set, the APK is signed automatically (`JMultiDisplay-<version>-android.apk`); otherwise `JMultiDisplay-<version>-android-unsigned.apk` is generated:
 
 ```properties
 storeFile=release.jks

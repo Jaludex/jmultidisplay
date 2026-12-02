@@ -7,7 +7,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg" alt="Licencia: GPL-3.0-or-later" /></a>
     <a href="https://github.com/Jaludex/jmultidisplay/releases"><img src="https://img.shields.io/github/v/release/Jaludex/jmultidisplay?include_prereleases" alt="Releases" /></a>
   </p>
-  <p><a href="README.md">English</a> | <strong>Español</strong></p>
+  <p><a href="README.md">English</a> | <strong>Español</strong> · <a href="https://jaludex.github.io/jmultidisplay/">Sitio web</a></p>
 </div>
 
 ---
@@ -42,7 +42,7 @@ Los paquetes compilados se publican en [GitHub Releases](https://github.com/Jalu
 - **Portable (`jmultidisplay-*-linux-x86_64-portable.tar.gz`):** descomprime y ejecuta `./jmultidisplay.sh` (requiere GStreamer 1.0 en el sistema y `adb` si se usa por USB).
 
 ### Android
-- **APK (`app-release.apk`):** requiere **Android 8.0 (API 26)+**. Instala el APK firmado en tu teléfono o tablet.
+- **APK (`JMultiDisplay-*-android.apk`):** requiere **Android 8.0 (API 26)+**. Instala el APK firmado en tu teléfono o tablet.
 
 ## Guía rápida
 
