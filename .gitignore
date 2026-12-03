@@ -1,5 +1,6 @@
 .agent/
 target/
+target-vdd/
 **/build/
 .gradle/
 local.properties

@@ -1,0 +1,14 @@
+[package]
+name = "jmultidisplay-vdd"
+version = "1.0.2"
+edition = "2024"
+description = "Zero-dependency Windows MttVDD root device installer helper for JMultiDisplay"
+authors = ["Jaludex"]
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Jaludex/jmultidisplay"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Devices_DeviceAndDriverInstallation",
+] }

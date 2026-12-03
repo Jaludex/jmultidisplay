@@ -34,10 +34,21 @@ if (-not $AdbDir) {
     }
 }
 
+$VddHelperExe = Join-Path $Root "host\target-vdd\release\jmultidisplay-vdd.exe"
 if (-not $SkipCargoBuild) {
     Write-Host "==> Compilando jmultidisplay-host v$Version (release)..."
-    cargo build --release --manifest-path (Join-Path $Root "host\Cargo.toml")
-    if ($LASTEXITCODE -ne 0) { throw "Falló cargo build --release" }
+    cargo build --release --manifest-path (Join-Path $Root "host\Cargo.toml") --bin jmultidisplay-host
+    if ($LASTEXITCODE -ne 0) { throw "Falló cargo build --release --bin jmultidisplay-host" }
+
+    Write-Host "==> Compilando helper autónomo jmultidisplay-vdd (+crt-static)..."
+    $prevRustFlags = $env:RUSTFLAGS
+    $env:RUSTFLAGS = "-C target-feature=+crt-static"
+    try {
+        cargo build --release --manifest-path (Join-Path $Root "host\Cargo.toml") --bin jmultidisplay-vdd --target-dir (Join-Path $Root "host\target-vdd")
+        if ($LASTEXITCODE -ne 0) { throw "Falló cargo build --release --bin jmultidisplay-vdd" }
+    } finally {
+        $env:RUSTFLAGS = $prevRustFlags
+    }
 }
 
 $StagingBase = Join-Path $Root "dist\win-portable-staging"
@@ -71,7 +82,7 @@ JMultiDisplay $Version - Edicion Portable (Windows x64)
 1. Ejecuta JMultiDisplay.cmd para iniciar la aplicacion con ADB y GStreamer incluidos.
 2. Para crear pantallas virtuales en un PC sin MttVDD instalado:
    - Abre PowerShell como Administrador en esta carpeta y ejecuta:
-     powershell -ExecutionPolicy Bypass -File mttvdd\install-vdd.ps1 -Action install -HostExe .\jmultidisplay-host.exe -VddDir .\mttvdd
+     powershell -ExecutionPolicy Bypass -File mttvdd\install-vdd.ps1 -Action install -VddDir .\mttvdd
    - Copia mttvdd\vdd_settings.default.xml a C:\VirtualDisplayDriver\vdd_settings.xml
 "@ | Set-Content -Encoding UTF8 (Join-Path $PortableRoot "README-PORTABLE.txt")
 
@@ -82,11 +93,25 @@ foreach ($f in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
     Copy-Item $src (Join-Path $PortableRoot "adb")
 }
 
-# Driver MttVDD opcional si está disponible
+# Driver MttVDD opcional si está disponible (validando arquitectura x64)
 if ($MttVddDir -and (Test-Path (Join-Path $MttVddDir "MttVDD.inf"))) {
+    $VddInf = Join-Path $MttVddDir "MttVDD.inf"
+    $VddDll = Join-Path $MttVddDir "MttVDD.dll"
+    if ((Get-Content $VddInf -Raw) -notmatch 'NTamd64') {
+        throw "El MttVDD.inf en '$MttVddDir' no es x64 (NTamd64)."
+    }
+    $dllBytes = [System.IO.File]::ReadAllBytes($VddDll)
+    $peOff = [BitConverter]::ToInt32($dllBytes, 0x3C)
+    $peMachine = [BitConverter]::ToUInt16($dllBytes, $peOff + 4)
+    if ($peMachine -ne 0x8664) {
+        throw ("MttVDD.dll en '$MttVddDir' tiene arquitectura PE 0x{0:X4}, se requiere 0x8664 (AMD64/x64)." -f $peMachine)
+    }
     $VddDst = Join-Path $PortableRoot "mttvdd"
     New-Item -ItemType Directory -Force -Path $VddDst | Out-Null
     Copy-Item (Join-Path $MttVddDir "*") $VddDst -Recurse -Exclude "vdd_settings.xml"
+    if (Test-Path $VddHelperExe) {
+        Copy-Item $VddHelperExe $VddDst
+    }
     Copy-Item (Join-Path $PSScriptRoot "install-vdd.ps1") $VddDst
     Copy-Item (Join-Path $PSScriptRoot "vdd_settings.default.xml") $VddDst
 }

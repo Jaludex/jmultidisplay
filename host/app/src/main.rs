@@ -154,18 +154,10 @@ impl Default for HostConfig {
     }
 }
 
-#[cfg(target_os = "windows")]
-enum VddAction {
-    Install(std::path::PathBuf),
-    Uninstall,
-}
-
 struct ParsedArgs {
     cfg: HostConfig,
     force_cli: bool,
     start_minimized: bool,
-    #[cfg(target_os = "windows")]
-    vdd_action: Option<VddAction>,
 }
 
 fn parse_args() -> Result<ParsedArgs, String> {
@@ -176,8 +168,6 @@ fn parse_args_from<I: IntoIterator<Item = String>>(iter: I) -> Result<ParsedArgs
     let mut cfg = HostConfig::default();
     let mut force_cli = false;
     let mut start_minimized = false;
-    #[cfg(target_os = "windows")]
-    let mut vdd_action: Option<VddAction> = None;
     let mut args = iter.into_iter();
     while let Some(flag) = args.next() {
         let next = |args: &mut dyn Iterator<Item = String>, name: &str| -> Result<String, String> {
@@ -189,15 +179,6 @@ fn parse_args_from<I: IntoIterator<Item = String>>(iter: I) -> Result<ParsedArgs
             "--minimized" => {
                 force_cli = false;
                 start_minimized = true;
-            }
-            #[cfg(target_os = "windows")]
-            "--install-vdd" => {
-                let p = next(&mut args, "--install-vdd")?;
-                vdd_action = Some(VddAction::Install(std::path::PathBuf::from(p)));
-            }
-            #[cfg(target_os = "windows")]
-            "--uninstall-vdd" => {
-                vdd_action = Some(VddAction::Uninstall);
             }
             "--host" => {
                 cfg.host = next(&mut args, "--host")?;
@@ -313,8 +294,6 @@ fn parse_args_from<I: IntoIterator<Item = String>>(iter: I) -> Result<ParsedArgs
         cfg,
         force_cli,
         start_minimized,
-        #[cfg(target_os = "windows")]
-        vdd_action,
     })
 }
 
@@ -1107,20 +1086,6 @@ fn main() {
         }
     };
 
-    // Despacha acciones de driver MttVDD ANTES de inicializar GStreamer para evitar cargar plugins como SYSTEM.
-    #[cfg(target_os = "windows")]
-    if let Some(action) = parsed.vdd_action {
-        let res = match action {
-            VddAction::Install(inf) => platform::install_vdd_driver(&inf),
-            VddAction::Uninstall => platform::uninstall_vdd_driver(),
-        };
-        if let Err(e) = res {
-            eprintln!("Error MttVDD: {e}");
-            std::process::exit(1);
-        }
-        return;
-    }
-
     platform::install_signal_handlers(&GLOBAL_STOP);
     if let Err(e) = gst::init() {
         eprintln!("Error inicializando GStreamer: {e}");
@@ -1188,22 +1153,9 @@ mod tests {
     }
 
     #[test]
-    fn parse_args_supports_minimized_and_vdd_flags() {
+    fn parse_args_supports_minimized_flag() {
         let p = parse_args_from(["--gui".to_string(), "--minimized".to_string()]).unwrap();
         assert!(!p.force_cli);
         assert!(p.start_minimized);
-
-        #[cfg(target_os = "windows")]
-        {
-            let inst = parse_args_from([
-                "--install-vdd".to_string(),
-                r"C:\VirtualDisplayDriver\MttVDD.inf".to_string(),
-            ])
-            .unwrap();
-            assert!(matches!(inst.vdd_action, Some(VddAction::Install(_))));
-
-            let uninst = parse_args_from(["--uninstall-vdd".to_string()]).unwrap();
-            assert!(matches!(uninst.vdd_action, Some(VddAction::Uninstall)));
-        }
     }
 }

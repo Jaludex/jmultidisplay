@@ -129,7 +129,7 @@
     <!-- Instala el certificado SignPath (si es válido), crea Root\MttVDD e instala MttVDD.inf -->
     <SetProperty
         Id="InstallMttVddDriver"
-        Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -ExecutionPolicy Bypass -NoProfile -NonInteractive -WindowStyle Hidden -File &quot;[INSTALLFOLDER]mttvdd\install-vdd.ps1&quot; -Action install -HostExe &quot;[INSTALLFOLDER]jmultidisplay-host.exe&quot; -VddDir &quot;[INSTALLFOLDER]mttvdd&quot;"
+        Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -ExecutionPolicy Bypass -NoProfile -NonInteractive -WindowStyle Hidden -File &quot;[INSTALLFOLDER]mttvdd\install-vdd.ps1&quot; -Action install -VddDir &quot;[INSTALLFOLDER]mttvdd&quot;"
         Before="InstallMttVddDriver"
         Sequence="execute" />
     <CustomAction
@@ -143,7 +143,7 @@
     <!-- Elimina el nodo Root\MttVDD y el paquete MttVDD.inf del Driver Store al desinstalar -->
     <SetProperty
         Id="UninstallMttVddDriver"
-        Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -ExecutionPolicy Bypass -NoProfile -NonInteractive -WindowStyle Hidden -File &quot;[INSTALLFOLDER]mttvdd\install-vdd.ps1&quot; -Action uninstall -HostExe &quot;[INSTALLFOLDER]jmultidisplay-host.exe&quot; -VddDir &quot;[INSTALLFOLDER]mttvdd&quot;"
+        Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -ExecutionPolicy Bypass -NoProfile -NonInteractive -WindowStyle Hidden -File &quot;[INSTALLFOLDER]mttvdd\install-vdd.ps1&quot; -Action uninstall -VddDir &quot;[INSTALLFOLDER]mttvdd&quot;"
         Before="UninstallMttVddDriver"
         Sequence="execute" />
     <CustomAction
@@ -155,7 +155,8 @@
         Impersonate="no" />
 
     <InstallExecuteSequence>
-      <Custom Action="InstallMttVddDriver" After="InstallFiles" Condition='NOT REMOVE="ALL"' />
+      <!-- Before="InstallFinalize" garantiza que WriteRegistryValues (VDDPATH) y ExecSecureObjects ya corrieron -->
+      <Custom Action="InstallMttVddDriver" Before="InstallFinalize" Condition='NOT REMOVE="ALL"' />
       <Custom Action="UninstallMttVddDriver" Before="RemoveFiles" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
     </InstallExecuteSequence>
 
