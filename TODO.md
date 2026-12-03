@@ -1,6 +1,6 @@
 # TODO — JMultiDisplay
 
-Estado de tareas pendientes para el lanzamiento `v1.0.0` y backlog post-1.0.0. El historial de funcionalidades ya completadas se resume en [CHANGELOG.md](CHANGELOG.md).
+Estado de tareas pendientes y backlog. El historial de funcionalidades ya completadas se resume en [CHANGELOG.md](CHANGELOG.md).
 
 ## Checklist final para publicar `v1.0.0`
 

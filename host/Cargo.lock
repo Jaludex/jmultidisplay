@@ -2610,7 +2610,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jmultidisplay-host"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "gstreamer",
  "gstreamer-app",
@@ -2630,6 +2630,13 @@ dependencies = [
  "windows-sys 0.59.0",
  "winresource",
  "zbus",
+]
+
+[[package]]
+name = "jmultidisplay-vdd"
+version = "1.0.2"
+dependencies = [
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3934,7 +3941,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "protocol"
-version = "1.0.1"
+version = "1.0.2"
 
 [[package]]
 name = "pulldown-cmark"

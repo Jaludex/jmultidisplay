@@ -34,18 +34,43 @@ if (-not $AdbDir) {
     }
 }
 
-if (-not (Test-Path (Join-Path $MttVddDir "MttVDD.inf"))) {
-    throw "No se encontró MttVDD.inf en '$MttVddDir'. Especifica -MttVddDir con el driver Virtual-Display-Driver firmado."
+$VddInf = Join-Path $MttVddDir "MttVDD.inf"
+$VddDll = Join-Path $MttVddDir "MttVDD.dll"
+if (-not (Test-Path $VddInf) -or -not (Test-Path $VddDll)) {
+    throw "No se encontró MttVDD.inf / MttVDD.dll en '$MttVddDir'. Especifica -MttVddDir con el driver Virtual-Display-Driver x64 firmado."
+}
+if ((Get-Content $VddInf -Raw) -notmatch 'NTamd64') {
+    throw "El MttVDD.inf en '$MttVddDir' no es x64 (NTamd64); evita empaquetar el driver ARM64."
+}
+$dllBytes = [System.IO.File]::ReadAllBytes($VddDll)
+$peOff = [BitConverter]::ToInt32($dllBytes, 0x3C)
+$peMachine = [BitConverter]::ToUInt16($dllBytes, $peOff + 4)
+if ($peMachine -ne 0x8664) {
+    throw ("MttVDD.dll en '$MttVddDir' tiene arquitectura PE 0x{0:X4}, se requiere 0x8664 (AMD64/x64)." -f $peMachine)
 }
 
 if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
     throw "No se encontró 'wix' (WiX Toolset v4/v5). Instálalo con: dotnet tool install --global wix"
 }
 
+$VddHelperExe = Join-Path $Root "host\target-vdd\release\jmultidisplay-vdd.exe"
 if (-not $SkipCargoBuild) {
     Write-Host "==> Compilando jmultidisplay-host v$Version (release)..."
-    cargo build --release --manifest-path (Join-Path $Root "host\Cargo.toml")
-    if ($LASTEXITCODE -ne 0) { throw "Falló cargo build --release" }
+    cargo build --release --manifest-path (Join-Path $Root "host\Cargo.toml") --bin jmultidisplay-host
+    if ($LASTEXITCODE -ne 0) { throw "Falló cargo build --release --bin jmultidisplay-host" }
+
+    Write-Host "==> Compilando helper autónomo jmultidisplay-vdd (+crt-static)..."
+    $prevRustFlags = $env:RUSTFLAGS
+    $env:RUSTFLAGS = "-C target-feature=+crt-static"
+    try {
+        cargo build --release --manifest-path (Join-Path $Root "host\Cargo.toml") --bin jmultidisplay-vdd --target-dir (Join-Path $Root "host\target-vdd")
+        if ($LASTEXITCODE -ne 0) { throw "Falló cargo build --release --bin jmultidisplay-vdd" }
+    } finally {
+        $env:RUSTFLAGS = $prevRustFlags
+    }
+}
+if (-not (Test-Path $VddHelperExe)) {
+    throw "No se encontró $VddHelperExe. Compila jmultidisplay-vdd antes de usar -SkipCargoBuild."
 }
 
 $Staging = Join-Path $Root "dist\win-staging"
@@ -73,8 +98,9 @@ foreach ($f in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
     Copy-Item $src (Join-Path $Staging "adb")
 }
 
-# Driver MttVDD + script de instalación/desinstalación de nodo raíz
+# Driver MttVDD + helper autónomo y script de instalación/desinstalación de nodo raíz
 Copy-Item (Join-Path $MttVddDir "*") (Join-Path $Staging "mttvdd") -Recurse -Exclude "vdd_settings.xml"
+Copy-Item $VddHelperExe (Join-Path $Staging "mttvdd")
 Copy-Item (Join-Path $PSScriptRoot "install-vdd.ps1") (Join-Path $Staging "mttvdd")
 
 # Runtime mínimo de GStreamer MSVC (DLLs core + plugins usados por jmultidisplay)
