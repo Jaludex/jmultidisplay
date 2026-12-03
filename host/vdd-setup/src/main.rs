@@ -15,6 +15,28 @@ fn is_amd64_pe_bytes(data: &[u8]) -> bool {
     machine == PE_MACHINE_AMD64
 }
 
+fn decode_inf_bytes(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let u16s: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        String::from_utf16_lossy(&u16s)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let u16s: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_be_bytes(c))
+            .collect();
+        String::from_utf16_lossy(&u16s)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
 fn inf_supports_amd64(content: &str) -> bool {
     content.to_ascii_lowercase().contains("ntamd64")
 }
@@ -36,8 +58,9 @@ fn validate_vdd_inf_path(inf_path: &Path) -> Result<PathBuf, String> {
         ));
     }
 
-    let inf_text = fs::read_to_string(&canonical)
+    let inf_bytes = fs::read(&canonical)
         .map_err(|e| format!("no se pudo leer {}: {e}", canonical.display()))?;
+    let inf_text = decode_inf_bytes(&inf_bytes);
     if !inf_supports_amd64(&inf_text) {
         return Err(format!(
             "{} no declara soporte NTamd64 (posible driver ARM64 incompatible con Windows x64)",
@@ -401,8 +424,15 @@ mod tests {
         fs::write(&inf, "[Standard.NTamd64]\n").unwrap();
         assert!(validate_vdd_inf_path(&inf).is_err());
 
-        // Acepta INF NTamd64 + DLL AMD64
+        // Acepta INF NTamd64 en UTF-8 y en UTF-16 LE con BOM (formato real de MttVDD.inf) + DLL AMD64
         fs::write(&dll, fake_pe(0x8664)).unwrap();
+        assert!(validate_vdd_inf_path(&inf).is_ok());
+
+        let mut utf16_le = vec![0xFFu8, 0xFEu8];
+        for cu in "[Standard.NTamd64]\r\n".encode_utf16() {
+            utf16_le.extend_from_slice(&cu.to_le_bytes());
+        }
+        fs::write(&inf, &utf16_le).unwrap();
         assert!(validate_vdd_inf_path(&inf).is_ok());
 
         // Rechaza otro nombre de INF

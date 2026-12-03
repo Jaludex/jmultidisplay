@@ -51,9 +51,12 @@ try {
             exit 1
         }
 
-        $out = (& $VddHelper install $infPath 2>&1 | Out-String).Trim()
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        $out = (& $VddHelper install $infPath 2>&1 | ForEach-Object { "$_" }) -join "`n"
         $rc = $LASTEXITCODE
-        if ($out) { Write-VddLog $out }
+        $ErrorActionPreference = $prevEap
+        if ($out.Trim()) { Write-VddLog $out.Trim() }
         if ($rc -ne 0) {
             Write-VddLog "Error instalando MttVDD (código $rc)"
             exit $rc
@@ -70,8 +73,11 @@ try {
         Write-VddLog "MttVDD instalado correctamente desde $infPath"
     } else {
         if (Test-Path $VddHelper) {
-            $out = (& $VddHelper uninstall 2>&1 | Out-String).Trim()
-            if ($out) { Write-VddLog $out }
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            $out = (& $VddHelper uninstall 2>&1 | ForEach-Object { "$_" }) -join "`n"
+            $ErrorActionPreference = $prevEap
+            if ($out.Trim()) { Write-VddLog $out.Trim() }
         }
         $enum = (& $pnp /enum-drivers) -join "`n"
         foreach ($blk in ($enum -split "\r?\n\r?\n")) {
