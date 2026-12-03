@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-02
+
+### Changed
+- **On-demand Windows virtual display:** `vdd_settings.default.xml` now starts with `<count>0</count>` and host shutdown resets the driver to `0` monitors (`SETDISPLAYCOUNT 0` + `RELOAD_DRIVER`) so the virtual display only exists while streaming.
+
+### Fixed
+- **Windows x64 MttVDD packaging & MSI installation:** switched to the `x64` (`NTamd64` / `PE 0x8664`) driver archive instead of ARM64, added architecture checks in `build-msi.ps1` and `build-portable.ps1`, sequenced `InstallMttVddDriver` before `InstallFinalize`, and fixed UTF-16 LE `MttVDD.inf` decoding and stderr capture in PowerShell 5.1.
+- **Standalone `jmultidisplay-vdd.exe` helper:** moved Windows VDD setup into a statically linked (`+crt-static`) console binary with no GStreamer or `VCRUNTIME140.dll` dependency, creating `Root\MttVDD` idempotently and verifying device status via `CM_Get_DevNode_Status`.
+- **Windows virtual display activation:** `platform_windows.rs` now applies the `DEVMODEW` enumerated by the driver with automatic fallback to `SetDisplayConfig(SDC_TOPOLOGY_EXTEND | SDC_APPLY)` when `ChangeDisplaySettingsExW` returns `-1`.
+- **Cross-platform GUI unit test:** used native path separators in `bundled_adb_detection_matches_only_install_tree`.
+
 ## [1.0.1] - 2026-12-02
 
 ### Added
@@ -32,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Windows `.msi` installer (with MttVDD + uninstaller) and portable `.zip`, Linux `.rpm` and portable `.tar.gz`, signed release `.apk`, and GitHub Actions CI + tag-based Release workflows.
   - Bilingual documentation (`README.md`, `README.es.md`, `docs/en/`, `docs/es/`).
 
-[Unreleased]: https://github.com/Jaludex/jmultidisplay/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/Jaludex/jmultidisplay/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/Jaludex/jmultidisplay/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Jaludex/jmultidisplay/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Jaludex/jmultidisplay/releases/tag/v1.0.0
