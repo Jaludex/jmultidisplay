@@ -3,24 +3,15 @@ use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::mem::{size_of, zeroed};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr::{self, null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use protocol::{InputAction, InputPayload};
-use windows_sys::core::GUID;
-use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-    DICD_GENERATE_ID, DIF_REGISTERDEVICE, DIF_REMOVE, INSTALLFLAG_FORCE, SP_DEVINFO_DATA,
-    SPDRP_HARDWAREID, SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList,
-    SetupDiCreateDeviceInfoW, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
-    SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW, SetupDiSetDeviceRegistryPropertyW,
-    UpdateDriverForPlugAndPlayDevicesW,
-};
 use windows_sys::Win32::Foundation::{
-    BOOL, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, FALSE, GetLastError, INVALID_HANDLE_VALUE, LPARAM,
-    POINT, POINTL, RECT, TRUE,
+    BOOL, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, FALSE, LPARAM, POINT, POINTL, RECT, TRUE,
 };
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey,
@@ -59,15 +50,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const VDD_SETTINGS_PATH: &str = r"C:\VirtualDisplayDriver\vdd_settings.xml";
 const MAX_TOUCH_CONTACTS: usize = 10;
-const MTTVDD_HWID: &str = r"Root\MttVDD";
 const AUTOSTART_REG_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const AUTOSTART_VALUE_NAME: &str = "JMultiDisplay";
-const GUID_DEVCLASS_DISPLAY: GUID = GUID {
-    data1: 0x4d36_e968,
-    data2: 0xe325,
-    data3: 0x11ce,
-    data4: [0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18],
-};
 
 static STOP_PTR: AtomicPtr<AtomicBool> = AtomicPtr::new(ptr::null_mut());
 
@@ -490,7 +474,18 @@ impl VirtualDisplay {
             None
         });
         let (mut device_name, mut device_wide) = found.ok_or_else(|| {
-            "no se encontró un adaptador Virtual Display Driver (MttVDD) libre; verifica que esté instalado e iniciado en Windows".to_string()
+            let log_hint = env::var_os("ProgramData")
+                .map(|pd| Path::new(&pd).join("JMultiDisplay").join("vdd-install.log"))
+                .and_then(|p| {
+                    fs::read_to_string(&p)
+                        .ok()
+                        .and_then(|txt| txt.lines().rev().find(|l| !l.trim().is_empty()).map(str::to_string))
+                        .map(|last| format!(" Último registro ({}): {last}", p.display()))
+                })
+                .unwrap_or_default();
+            format!(
+                "no se encontró un adaptador Virtual Display Driver (MttVDD) libre; verifica que esté instalado e iniciado en Windows.{log_hint}"
+            )
         })?;
 
         let (layout, hmonitor) = ensure_mode_and_commit(
@@ -835,216 +830,6 @@ fn strip_win32_verbatim_prefix(path: &Path) -> String {
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
-pub fn validate_vdd_inf_path(inf_path: &Path) -> Result<PathBuf, String> {
-    let canonical = fs::canonicalize(inf_path)
-        .map_err(|e| format!("ruta de INF inválida ({}): {e}", inf_path.display()))?;
-    if !canonical.is_file() {
-        return Err(format!("el INF no es un archivo regular: {}", canonical.display()));
-    }
-    let name_ok = canonical
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("MttVDD.inf"));
-    if !name_ok {
-        return Err(format!(
-            "solo se permite instalar MttVDD.inf (recibido: {})",
-            canonical.display()
-        ));
-    }
-    Ok(canonical)
-}
-
-fn multi_sz_contains_hwid(buf: &[u16], target: &str) -> bool {
-    buf.split(|&c| c == 0)
-        .filter(|part| !part.is_empty())
-        .any(|part| String::from_utf16_lossy(part).eq_ignore_ascii_case(target))
-}
-
-fn device_has_mttvdd_hwid(
-    dev_info: windows_sys::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO,
-    dev_data: &mut SP_DEVINFO_DATA,
-) -> bool {
-    let mut reg_type = 0u32;
-    let mut required = 0u32;
-    unsafe {
-        let _ = SetupDiGetDeviceRegistryPropertyW(
-            dev_info,
-            dev_data,
-            SPDRP_HARDWAREID,
-            &mut reg_type,
-            null_mut(),
-            0,
-            &mut required,
-        );
-    }
-    if required == 0 {
-        return false;
-    }
-    let mut bytes = vec![0u8; required as usize];
-    let ok = unsafe {
-        SetupDiGetDeviceRegistryPropertyW(
-            dev_info,
-            dev_data,
-            SPDRP_HARDWAREID,
-            &mut reg_type,
-            bytes.as_mut_ptr(),
-            required,
-            &mut required,
-        )
-    };
-    if ok == 0 {
-        return false;
-    }
-    let wide: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&c| u16::from_le_bytes(c))
-        .collect();
-    multi_sz_contains_hwid(&wide, MTTVDD_HWID)
-}
-
-fn has_mttvdd_device_node() -> bool {
-    let dev_info = unsafe { SetupDiGetClassDevsW(&GUID_DEVCLASS_DISPLAY, null(), null_mut(), 0) };
-    if dev_info == INVALID_HANDLE_VALUE as isize {
-        return false;
-    }
-    let mut idx = 0u32;
-    let mut found = false;
-    loop {
-        let mut dev_data: SP_DEVINFO_DATA = unsafe { zeroed() };
-        dev_data.cbSize = size_of::<SP_DEVINFO_DATA>() as u32;
-        if unsafe { SetupDiEnumDeviceInfo(dev_info, idx, &mut dev_data) } == 0 {
-            break;
-        }
-        if device_has_mttvdd_hwid(dev_info, &mut dev_data) {
-            found = true;
-            break;
-        }
-        idx += 1;
-    }
-    unsafe {
-        SetupDiDestroyDeviceInfoList(dev_info);
-    }
-    found
-}
-
-/// Crea el nodo raíz `Root\MttVDD` (idempotente) e instala/actualiza el driver desde `MttVDD.inf`.
-pub fn install_vdd_driver(inf_path: &Path) -> Result<(), String> {
-    let canonical = validate_vdd_inf_path(inf_path)?;
-    let inf_clean = strip_win32_verbatim_prefix(&canonical);
-
-    if !has_mttvdd_device_node() {
-        let dev_info = unsafe { SetupDiCreateDeviceInfoList(&GUID_DEVCLASS_DISPLAY, null_mut()) };
-        if dev_info == INVALID_HANDLE_VALUE as isize {
-            return Err(format!(
-                "SetupDiCreateDeviceInfoList falló: código {}",
-                unsafe { GetLastError() }
-            ));
-        }
-
-        let class_name = to_wide_z("Display");
-        let mut dev_data: SP_DEVINFO_DATA = unsafe { zeroed() };
-        dev_data.cbSize = size_of::<SP_DEVINFO_DATA>() as u32;
-        let created = unsafe {
-            SetupDiCreateDeviceInfoW(
-                dev_info,
-                class_name.as_ptr(),
-                &GUID_DEVCLASS_DISPLAY,
-                null(),
-                null_mut(),
-                DICD_GENERATE_ID,
-                &mut dev_data,
-            )
-        };
-        if created == 0 {
-            let err = unsafe { GetLastError() };
-            unsafe { SetupDiDestroyDeviceInfoList(dev_info) };
-            return Err(format!("SetupDiCreateDeviceInfoW falló: código {err}"));
-        }
-
-        // REG_MULTI_SZ requiere doble terminador nulo.
-        let mut hwid_multi: Vec<u16> = MTTVDD_HWID.encode_utf16().collect();
-        hwid_multi.push(0);
-        hwid_multi.push(0);
-        let prop_ok = unsafe {
-            SetupDiSetDeviceRegistryPropertyW(
-                dev_info,
-                &mut dev_data,
-                SPDRP_HARDWAREID,
-                hwid_multi.as_ptr() as *const u8,
-                (hwid_multi.len() * size_of::<u16>()) as u32,
-            )
-        };
-        if prop_ok == 0 {
-            let err = unsafe { GetLastError() };
-            unsafe { SetupDiDestroyDeviceInfoList(dev_info) };
-            return Err(format!("SetupDiSetDeviceRegistryPropertyW falló: código {err}"));
-        }
-
-        let reg_ok =
-            unsafe { SetupDiCallClassInstaller(DIF_REGISTERDEVICE, dev_info, &dev_data) };
-        let reg_err = if reg_ok == 0 { unsafe { GetLastError() } } else { 0 };
-        unsafe { SetupDiDestroyDeviceInfoList(dev_info) };
-        if reg_ok == 0 {
-            return Err(format!("SetupDiCallClassInstaller(DIF_REGISTERDEVICE) falló: código {reg_err}"));
-        }
-    }
-
-    let hwid_z = to_wide_z(MTTVDD_HWID);
-    let inf_z = to_wide_z(&inf_clean);
-    let mut reboot: BOOL = FALSE;
-    let upd_ok = unsafe {
-        UpdateDriverForPlugAndPlayDevicesW(
-            null_mut(),
-            hwid_z.as_ptr(),
-            inf_z.as_ptr(),
-            INSTALLFLAG_FORCE,
-            &mut reboot,
-        )
-    };
-    if upd_ok == 0 {
-        return Err(format!(
-            "UpdateDriverForPlugAndPlayDevicesW falló para {}: código 0x{:08X}",
-            inf_clean,
-            unsafe { GetLastError() }
-        ));
-    }
-    Ok(())
-}
-
-/// Elimina todos los nodos raíz `Root\MttVDD` registrados en el sistema.
-pub fn uninstall_vdd_driver() -> Result<(), String> {
-    let dev_info = unsafe { SetupDiGetClassDevsW(&GUID_DEVCLASS_DISPLAY, null(), null_mut(), 0) };
-    if dev_info == INVALID_HANDLE_VALUE as isize {
-        return Err(format!(
-            "SetupDiGetClassDevsW falló: código {}",
-            unsafe { GetLastError() }
-        ));
-    }
-
-    let mut idx = 0u32;
-    let mut last_err: Option<u32> = None;
-    loop {
-        let mut dev_data: SP_DEVINFO_DATA = unsafe { zeroed() };
-        dev_data.cbSize = size_of::<SP_DEVINFO_DATA>() as u32;
-        if unsafe { SetupDiEnumDeviceInfo(dev_info, idx, &mut dev_data) } == 0 {
-            break;
-        }
-        if device_has_mttvdd_hwid(dev_info, &mut dev_data)
-            && unsafe { SetupDiCallClassInstaller(DIF_REMOVE, dev_info, &dev_data) } == 0
-        {
-            last_err = Some(unsafe { GetLastError() });
-        }
-        idx += 1;
-    }
-    unsafe { SetupDiDestroyDeviceInfoList(dev_info) };
-    if let Some(err) = last_err {
-        return Err(format!("SetupDiCallClassInstaller(DIF_REMOVE) falló: código {err}"));
-    }
-    Ok(())
-}
-
 pub fn format_autostart_command(exe_path: &Path) -> String {
     let clean = strip_win32_verbatim_prefix(exe_path);
     format!("\"{clean}\" --gui --minimized")
@@ -1267,27 +1052,5 @@ mod tests {
             format_autostart_command(p),
             r#""C:\Program Files\JMultiDisplay\jmultidisplay-host.exe" --gui --minimized"#
         );
-    }
-
-    #[test]
-    fn multi_sz_hwid_matching_is_case_insensitive() {
-        let mut buf: Vec<u16> = "ROOT\\MTTVDD\0MttVDD\0\0".encode_utf16().collect();
-        assert!(multi_sz_contains_hwid(&buf, MTTVDD_HWID));
-        buf = "PCI\\VEN_10DE\0\0".encode_utf16().collect();
-        assert!(!multi_sz_contains_hwid(&buf, MTTVDD_HWID));
-    }
-
-    #[test]
-    fn validate_vdd_inf_rejects_wrong_name_and_missing_file() {
-        assert!(validate_vdd_inf_path(Path::new(r"C:\nonexistent\MttVDD.inf")).is_err());
-        let dir = env::temp_dir().join("jmd_test_vdd_inf");
-        let _ = fs::create_dir_all(&dir);
-        let bad = dir.join("other.inf");
-        let good = dir.join("MttVDD.inf");
-        fs::write(&bad, b"; test").unwrap();
-        fs::write(&good, b"; test").unwrap();
-        assert!(validate_vdd_inf_path(&bad).is_err());
-        assert!(validate_vdd_inf_path(&good).is_ok());
-        let _ = fs::remove_dir_all(&dir);
     }
 }

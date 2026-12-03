@@ -3,12 +3,15 @@
     [ValidateSet("install", "uninstall")]
     [string]$Action,
     [Parameter(Mandatory = $true)]
-    [string]$HostExe,
-    [Parameter(Mandatory = $true)]
-    [string]$VddDir
+    [string]$VddDir,
+    [string]$VddHelper = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+if (-not $VddHelper) {
+    $VddHelper = Join-Path $VddDir "jmultidisplay-vdd.exe"
+}
 
 function Write-VddLog([string]$Message) {
     try {
@@ -20,9 +23,11 @@ function Write-VddLog([string]$Message) {
 }
 
 try {
+    $pnp = Join-Path $env:SystemRoot "System32\pnputil.exe"
     if ($Action -eq "install") {
         $catPath = Join-Path $VddDir "mttvdd.cat"
         $infPath = Join-Path $VddDir "MttVDD.inf"
+        Write-VddLog "Iniciando instalación de MttVDD desde $VddDir (helper=$VddHelper)"
 
         # Solo importa en TrustedPublisher (nunca en Root) si la firma Authenticode es válida y vigente.
         if (Test-Path $catPath) {
@@ -35,25 +40,39 @@ try {
                 } finally {
                     $store.Close()
                 }
+                Write-VddLog "Certificado TrustedPublisher verificado ($($sig.SignerCertificate.Thumbprint))."
             } else {
                 Write-VddLog "Aviso: firma de mttvdd.cat no válida ($($sig.Status)); se omite TrustedPublisher."
             }
         }
 
-        $out = & $HostExe --install-vdd $infPath 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            Write-VddLog "Error instalando MttVDD (código $LASTEXITCODE): $out"
-            exit $LASTEXITCODE
+        if (-not (Test-Path $VddHelper)) {
+            Write-VddLog "Error: no se encontró $VddHelper"
+            exit 1
         }
+
+        $out = (& $VddHelper install $infPath 2>&1 | Out-String).Trim()
+        $rc = $LASTEXITCODE
+        if ($out) { Write-VddLog $out }
+        if ($rc -ne 0) {
+            Write-VddLog "Error instalando MttVDD (código $rc)"
+            exit $rc
+        }
+
+        try {
+            $devs = (& $pnp /enum-devices /class Display 2>&1) -join "`n"
+            $vddBlock = ($devs -split "\r?\n\r?\n" | Where-Object { $_ -imatch "Virtual Display|MttVDD|MikeTheTech" } | Select-Object -First 1)
+            if ($vddBlock) {
+                Write-VddLog ("Estado PnP Display: " + ($vddBlock -replace "\r?\n", " | "))
+            }
+        } catch {}
+
         Write-VddLog "MttVDD instalado correctamente desde $infPath"
     } else {
-        if (Test-Path $HostExe) {
-            $out = & $HostExe --uninstall-vdd 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                Write-VddLog "Aviso eliminando nodo Root\MttVDD (código $LASTEXITCODE): $out"
-            }
+        if (Test-Path $VddHelper) {
+            $out = (& $VddHelper uninstall 2>&1 | Out-String).Trim()
+            if ($out) { Write-VddLog $out }
         }
-        $pnp = Join-Path $env:SystemRoot "System32\pnputil.exe"
         $enum = (& $pnp /enum-drivers) -join "`n"
         foreach ($blk in ($enum -split "\r?\n\r?\n")) {
             if ($blk -imatch "mttvdd\.inf" -and $blk -imatch "(oem\d+\.inf)") {
