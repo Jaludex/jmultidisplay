@@ -5,11 +5,12 @@ use std::io::Write;
 use std::mem::{size_of, zeroed};
 use std::path::Path;
 use std::ptr::{self, null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use protocol::{InputAction, InputPayload};
+use windows_sys::Win32::Devices::Display::{SDC_APPLY, SDC_TOPOLOGY_EXTEND, SetDisplayConfig};
 use windows_sys::Win32::Foundation::{
     BOOL, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, FALSE, LPARAM, POINT, POINTL, RECT, TRUE,
 };
@@ -54,6 +55,7 @@ const AUTOSTART_REG_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\R
 const AUTOSTART_VALUE_NAME: &str = "JMultiDisplay";
 
 static STOP_PTR: AtomicPtr<AtomicBool> = AtomicPtr::new(ptr::null_mut());
+static ACTIVE_VDD_COUNT: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "system" fn on_console_ctrl(ctrl_type: u32) -> BOOL {
     if matches!(
@@ -177,6 +179,32 @@ fn maybe_update_vdd_settings(width: u32, height: u32, min_count: u32) -> bool {
     false
 }
 
+fn set_vdd_count_xml(xml: &str, count: u32) -> Option<String> {
+    let (s, e) = (xml.find("<count>")?, xml.find("</count>")?);
+    let start = s + "<count>".len();
+    if start > e {
+        return None;
+    }
+    let cur = xml[start..e].trim().parse::<u32>().ok();
+    if cur == Some(count) {
+        return None;
+    }
+    let mut updated = xml.to_string();
+    updated.replace_range(start..e, &count.to_string());
+    Some(updated)
+}
+
+fn maybe_reset_vdd_count_zero() {
+    let path = Path::new(VDD_SETTINGS_PATH);
+    if let Ok(xml) = fs::read_to_string(path)
+        && let Some(new_xml) = set_vdd_count_xml(&xml, 0)
+    {
+        let _ = fs::write(path, new_xml);
+    }
+    let _ = send_vdd_pipe_cmd("SETDISPLAYCOUNT 0");
+    let _ = reload_vdd_driver();
+}
+
 fn is_vdd_adapter(device_string: &str) -> bool {
     let lower = device_string.to_ascii_lowercase();
     lower.contains("virtual display") || lower.contains("mttvdd") || lower.contains("iddsample")
@@ -287,6 +315,39 @@ fn compute_target_layout(
     compute_layout_from_rects(virt_w, virt_h, pos, &others)
 }
 
+fn find_matching_devmode(
+    device_wide: &[u16],
+    width: u32,
+    height: u32,
+    preferred_hz: Option<u32>,
+) -> Option<DEVMODEW> {
+    let mut fallback: Option<DEVMODEW> = None;
+    let mut i = 0u32;
+    loop {
+        let mut dm: DEVMODEW = unsafe { zeroed() };
+        dm.dmSize = size_of::<DEVMODEW>() as u16;
+        if unsafe { EnumDisplaySettingsW(device_wide.as_ptr(), i, &mut dm) } == 0 {
+            break;
+        }
+        if dm.dmPelsWidth == width && dm.dmPelsHeight == height {
+            if preferred_hz.is_none_or(|hz| dm.dmDisplayFrequency == hz) {
+                return Some(dm);
+            }
+            if fallback.is_none() {
+                fallback = Some(dm);
+            }
+        }
+        i += 1;
+    }
+    fallback
+}
+
+/// Cambia la topología de Windows a "Extender" para sacar el monitor virtual de modo duplicado o desconectado.
+fn ensure_extended_topology() {
+    let _ = unsafe { SetDisplayConfig(0, null(), 0, null(), SDC_TOPOLOGY_EXTEND | SDC_APPLY) };
+    thread::sleep(Duration::from_millis(350));
+}
+
 fn apply_display_mode(
     device_wide: &[u16],
     x: i32,
@@ -295,20 +356,28 @@ fn apply_display_mode(
     h: u32,
     hz: Option<u32>,
 ) -> i32 {
-    let mut dm: DEVMODEW = unsafe { zeroed() };
-    dm.dmSize = size_of::<DEVMODEW>() as u16;
-    dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
-    dm.dmPelsWidth = w;
-    dm.dmPelsHeight = h;
+    let mut dm: DEVMODEW = if w > 0 && h > 0 {
+        find_matching_devmode(device_wide, w, h, hz).unwrap_or_else(|| {
+            let mut m: DEVMODEW = unsafe { zeroed() };
+            m.dmSize = size_of::<DEVMODEW>() as u16;
+            m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+            m.dmPelsWidth = w;
+            m.dmPelsHeight = h;
+            m.dmBitsPerPel = 32;
+            if let Some(freq) = hz {
+                m.dmFields |= DM_DISPLAYFREQUENCY;
+                m.dmDisplayFrequency = freq;
+            }
+            m
+        })
+    } else {
+        let mut m: DEVMODEW = unsafe { zeroed() };
+        m.dmSize = size_of::<DEVMODEW>() as u16;
+        m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+        m
+    };
+    dm.dmFields |= DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
     dm.Anonymous1.Anonymous2.dmPosition = POINTL { x, y };
-    if w > 0 && h > 0 {
-        dm.dmFields |= DM_BITSPERPEL;
-        dm.dmBitsPerPel = 32;
-    }
-    if let Some(freq) = hz {
-        dm.dmFields |= DM_DISPLAYFREQUENCY;
-        dm.dmDisplayFrequency = freq;
-    }
     let rc = unsafe {
         ChangeDisplaySettingsExW(
             device_wide.as_ptr(),
@@ -379,17 +448,22 @@ fn has_display_mode(device_wide: &[u16], width: u32, height: u32) -> bool {
     }
 }
 
-fn reload_vdd_driver() -> std::io::Result<()> {
+fn send_vdd_pipe_cmd(cmd: &str) -> std::io::Result<()> {
     let mut pipe = OpenOptions::new()
         .read(true)
         .write(true)
         .open(r"\\.\pipe\MTTVirtualDisplayPipe")?;
-    let payload: Vec<u8> = "RELOAD_DRIVER\0"
+    let payload: Vec<u8> = cmd
         .encode_utf16()
+        .chain(std::iter::once(0))
         .flat_map(u16::to_le_bytes)
         .collect();
     pipe.write_all(&payload)?;
     pipe.flush()
+}
+
+fn reload_vdd_driver() -> std::io::Result<()> {
+    send_vdd_pipe_cmd("RELOAD_DRIVER")
 }
 
 fn ensure_mode_and_commit(
@@ -419,7 +493,7 @@ fn ensure_mode_and_commit(
         }
     }
 
-    let layout = compute_target_layout(width, height, device_name, pos);
+    let mut layout = compute_target_layout(width, height, device_name, pos);
     let mut rc = apply_display_mode(
         device_wide,
         layout.virt_x,
@@ -428,6 +502,19 @@ fn ensure_mode_and_commit(
         height,
         Some(60),
     );
+    if rc != DISP_CHANGE_SUCCESSFUL {
+        // En PCs recién instalados, Windows suele dejar el monitor virtual en "Duplicar" o "Solo pantalla de PC".
+        ensure_extended_topology();
+        layout = compute_target_layout(width, height, device_name, pos);
+        rc = apply_display_mode(
+            device_wide,
+            layout.virt_x,
+            layout.virt_y,
+            width,
+            height,
+            Some(60),
+        );
+    }
     if rc != DISP_CHANGE_SUCCESSFUL {
         rc = apply_display_mode(device_wide, layout.virt_x, layout.virt_y, width, height, None);
     }
@@ -498,6 +585,7 @@ impl VirtualDisplay {
             exclude_devices,
         )?;
 
+        ACTIVE_VDD_COUNT.fetch_add(1, Ordering::SeqCst);
         Ok(Self {
             device_name,
             device_wide,
@@ -592,6 +680,9 @@ impl Drop for VirtualDisplay {
     fn drop(&mut self) {
         // Desacopla la pantalla virtual del escritorio al terminar la sesión para evitar ventanas huérfanas.
         let _ = apply_display_mode(&self.device_wide, 0, 0, 0, 0, None);
+        if ACTIVE_VDD_COUNT.fetch_sub(1, Ordering::SeqCst) == 1 {
+            maybe_reset_vdd_count_zero();
+        }
     }
 }
 
@@ -988,6 +1079,11 @@ mod tests {
         // Multi-dispositivo: min_count = 2 sube el contador a 2.
         let multi = ensure_vdd_resolution(&updated, 1728, 1080, 2).expect("should bump count");
         assert!(multi.contains("<count>2</count>"));
+
+        // Al cerrar la última sesión vuelve a 0 de forma idempotente.
+        let zero = set_vdd_count_xml(&multi, 0).expect("should reset count to 0");
+        assert!(zero.contains("<count>0</count>"));
+        assert!(set_vdd_count_xml(&zero, 0).is_none());
     }
 
     #[test]
