@@ -5,7 +5,7 @@ use std::io::Write;
 use std::mem::{size_of, zeroed};
 use std::path::Path;
 use std::ptr::{self, null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -21,8 +21,9 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::Graphics::Gdi::{
     CDS_NORESET, CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW, DEVMODEW, DISP_CHANGE_SUCCESSFUL,
     DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, DISPLAY_DEVICEW, DM_BITSPERPEL, DM_DISPLAYFREQUENCY,
-    DM_PELSHEIGHT, DM_PELSWIDTH, DM_POSITION, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW,
-    EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    DM_DISPLAYORIENTATION, DM_PELSHEIGHT, DM_PELSWIDTH, DM_POSITION, DMDO_DEFAULT,
+    EDS_ROTATEDMODE, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW, EnumDisplayMonitors,
+    EnumDisplaySettingsExW, EnumDisplaySettingsW, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
     MONITORINFOEXW,
 };
 use windows_sys::Win32::System::Console::{
@@ -55,7 +56,6 @@ const AUTOSTART_REG_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\R
 const AUTOSTART_VALUE_NAME: &str = "JMultiDisplay";
 
 static STOP_PTR: AtomicPtr<AtomicBool> = AtomicPtr::new(ptr::null_mut());
-static ACTIVE_VDD_COUNT: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "system" fn on_console_ctrl(ctrl_type: u32) -> BOOL {
     if matches!(
@@ -179,32 +179,6 @@ fn maybe_update_vdd_settings(width: u32, height: u32, min_count: u32) -> bool {
     false
 }
 
-fn set_vdd_count_xml(xml: &str, count: u32) -> Option<String> {
-    let (s, e) = (xml.find("<count>")?, xml.find("</count>")?);
-    let start = s + "<count>".len();
-    if start > e {
-        return None;
-    }
-    let cur = xml[start..e].trim().parse::<u32>().ok();
-    if cur == Some(count) {
-        return None;
-    }
-    let mut updated = xml.to_string();
-    updated.replace_range(start..e, &count.to_string());
-    Some(updated)
-}
-
-fn maybe_reset_vdd_count_zero() {
-    let path = Path::new(VDD_SETTINGS_PATH);
-    if let Ok(xml) = fs::read_to_string(path)
-        && let Some(new_xml) = set_vdd_count_xml(&xml, 0)
-    {
-        let _ = fs::write(path, new_xml);
-    }
-    let _ = send_vdd_pipe_cmd("SETDISPLAYCOUNT 0");
-    let _ = reload_vdd_driver();
-}
-
 fn is_vdd_adapter(device_string: &str) -> bool {
     let lower = device_string.to_ascii_lowercase();
     lower.contains("virtual display") || lower.contains("mttvdd") || lower.contains("iddsample")
@@ -326,10 +300,13 @@ fn find_matching_devmode(
     loop {
         let mut dm: DEVMODEW = unsafe { zeroed() };
         dm.dmSize = size_of::<DEVMODEW>() as u16;
-        if unsafe { EnumDisplaySettingsW(device_wide.as_ptr(), i, &mut dm) } == 0 {
+        if unsafe { EnumDisplaySettingsExW(device_wide.as_ptr(), i, &mut dm, EDS_ROTATEDMODE) } == 0
+        {
             break;
         }
-        if dm.dmPelsWidth == width && dm.dmPelsHeight == height {
+        // Exige orientación base (0°) para no confundir modos rotados 90°/270° con la resolución real.
+        let ori = unsafe { dm.Anonymous1.Anonymous2.dmDisplayOrientation };
+        if ori == DMDO_DEFAULT && dm.dmPelsWidth == width && dm.dmPelsHeight == height {
             if preferred_hz.is_none_or(|hz| dm.dmDisplayFrequency == hz) {
                 return Some(dm);
             }
@@ -378,6 +355,10 @@ fn apply_display_mode(
     };
     dm.dmFields |= DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
     dm.Anonymous1.Anonymous2.dmPosition = POINTL { x, y };
+    if w > 0 && h > 0 {
+        dm.dmFields |= DM_DISPLAYORIENTATION;
+        dm.Anonymous1.Anonymous2.dmDisplayOrientation = DMDO_DEFAULT;
+    }
     let rc = unsafe {
         ChangeDisplaySettingsExW(
             device_wide.as_ptr(),
@@ -434,18 +415,7 @@ fn find_hmonitor(device_name: &str) -> Option<usize> {
 }
 
 fn has_display_mode(device_wide: &[u16], width: u32, height: u32) -> bool {
-    let mut i = 0u32;
-    loop {
-        let mut dm: DEVMODEW = unsafe { zeroed() };
-        dm.dmSize = size_of::<DEVMODEW>() as u16;
-        if unsafe { EnumDisplaySettingsW(device_wide.as_ptr(), i, &mut dm) } == 0 {
-            return false;
-        }
-        if dm.dmPelsWidth == width && dm.dmPelsHeight == height {
-            return true;
-        }
-        i += 1;
-    }
+    find_matching_devmode(device_wide, width, height, None).is_some()
 }
 
 fn send_vdd_pipe_cmd(cmd: &str) -> std::io::Result<()> {
@@ -475,8 +445,9 @@ fn ensure_mode_and_commit(
     min_count: u32,
     exclude: &[String],
 ) -> Result<(DesktopLayout, usize), String> {
-    if !has_display_mode(device_wide, width, height) {
-        maybe_update_vdd_settings(width, height, min_count);
+    if !has_display_mode(device_wide, width, height)
+        && maybe_update_vdd_settings(width, height, min_count)
+    {
         if let Err(e) = reload_vdd_driver() {
             eprintln!("Aviso: no se pudo recargar MttVDD vía pipe ({e})");
         } else {
@@ -549,8 +520,8 @@ impl VirtualDisplay {
     ) -> Result<Self, String> {
         let min_count = (exclude_devices.len() + 1) as u32;
         let found = find_vdd_device(exclude_devices).or_else(|| {
-            if maybe_update_vdd_settings(width, height, min_count) {
-                let _ = reload_vdd_driver();
+            let _ = maybe_update_vdd_settings(width, height, min_count);
+            if send_vdd_pipe_cmd(&format!("SETDISPLAYCOUNT {min_count}")).is_ok() {
                 for _ in 0..30 {
                     thread::sleep(Duration::from_millis(150));
                     if let Some(dev) = find_vdd_device(exclude_devices) {
@@ -585,7 +556,6 @@ impl VirtualDisplay {
             exclude_devices,
         )?;
 
-        ACTIVE_VDD_COUNT.fetch_add(1, Ordering::SeqCst);
         Ok(Self {
             device_name,
             device_wide,
@@ -678,11 +648,8 @@ impl VirtualDisplay {
 
 impl Drop for VirtualDisplay {
     fn drop(&mut self) {
-        // Desacopla la pantalla virtual del escritorio al terminar la sesión para evitar ventanas huérfanas.
+        // Desacopla la pantalla virtual del escritorio vía GDI; no envía SETDISPLAYCOUNT 0 ni RELOAD_DRIVER porque en Win11 26H2 disparan crashes UMDF (Código 43).
         let _ = apply_display_mode(&self.device_wide, 0, 0, 0, 0, None);
-        if ACTIVE_VDD_COUNT.fetch_sub(1, Ordering::SeqCst) == 1 {
-            maybe_reset_vdd_count_zero();
-        }
     }
 }
 
@@ -1079,11 +1046,6 @@ mod tests {
         // Multi-dispositivo: min_count = 2 sube el contador a 2.
         let multi = ensure_vdd_resolution(&updated, 1728, 1080, 2).expect("should bump count");
         assert!(multi.contains("<count>2</count>"));
-
-        // Al cerrar la última sesión vuelve a 0 de forma idempotente.
-        let zero = set_vdd_count_xml(&multi, 0).expect("should reset count to 0");
-        assert!(zero.contains("<count>0</count>"));
-        assert!(set_vdd_count_xml(&zero, 0).is_none());
     }
 
     #[test]
