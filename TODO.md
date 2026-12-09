@@ -21,6 +21,8 @@ Estado de tareas pendientes y backlog. El historial de funcionalidades ya comple
 - [ ] Validación en vivo bajo sesiones X11 (`xrandr`/`evdi`), GNOME Wayland, Sway y Hyprland (actualmente cubiertos por tests unitarios; verificado en vivo en KDE Wayland).
 
 ### Mejoras opcionales
+- [ ] Sistema de logs de ejecución persistentes (activable desde la app) para diagnosticar errores de sesión, VDD y GStreamer sin que se pierdan al reconectar.
+- [ ] Detección de fallos del driver VDD (p. ej. Código 43) y actualización/reparación asistida desde la app (con UAC).
 - [ ] Soporte de presión de stylus (`ABS_PRESSURE` / `TOOL_PEN`).
 - [ ] Revisar micro-tirones residuales en WiFi si aparecen en pruebas prolongadas con escritorio real.
 - [ ] Paquete Flatpak / AppImage opcional para Linux.

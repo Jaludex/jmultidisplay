@@ -1,7 +1,7 @@
 %{!?_udevrulesdir: %global _udevrulesdir /usr/lib/udev/rules.d}
 
 Name:           jmultidisplay
-Version:        1.0.2
+Version:        1.0.3
 Release:        1%{?dist}
 Summary:        Secondary display and multitouch host for Android devices
 
