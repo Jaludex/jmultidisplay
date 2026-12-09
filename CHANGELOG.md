@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-09
+
+### Fixed
+- **Windows 11 26H2 + MttVDD stability (Code 43 / UMDF crash):** stopped sending `RELOAD_DRIVER` and `SETDISPLAYCOUNT 0` on session teardown/reconnect (which triggered `WUDFUnhandledException 0xC0000005` in `WUDFx02000.dll` on Windows 11 26H2 and tripped the 5-restart Code 43 limit); teardown now detaches the virtual display cleanly via GDI (`ChangeDisplaySettingsExW`).
+- **Rotated Windows virtual monitor detection:** `find_matching_devmode` and `has_display_mode` now enumerate modes with `EnumDisplaySettingsExW(..., EDS_ROTATEDMODE)` filtered to `DMDO_DEFAULT`, and `apply_display_mode` explicitly resets `DM_DISPLAYORIENTATION` to `0°` so a previously rotated virtual display no longer causes mode-matching failures.
+
 ## [1.0.2] - 2026-12-02
 
 ### Changed
@@ -43,7 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Windows `.msi` installer (with MttVDD + uninstaller) and portable `.zip`, Linux `.rpm` and portable `.tar.gz`, signed release `.apk`, and GitHub Actions CI + tag-based Release workflows.
   - Bilingual documentation (`README.md`, `README.es.md`, `docs/en/`, `docs/es/`).
 
-[Unreleased]: https://github.com/Jaludex/jmultidisplay/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/Jaludex/jmultidisplay/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/Jaludex/jmultidisplay/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/Jaludex/jmultidisplay/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Jaludex/jmultidisplay/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Jaludex/jmultidisplay/releases/tag/v1.0.0

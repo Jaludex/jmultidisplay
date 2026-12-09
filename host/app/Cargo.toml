@@ -1,6 +1,6 @@
 [package]
 name = "jmultidisplay-host"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 description = "Virtual display and multitouch streaming host for Android devices"
 authors = ["Jaludex"]

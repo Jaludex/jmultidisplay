@@ -1,6 +1,6 @@
 [package]
 name = "jmultidisplay-vdd"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 description = "Zero-dependency Windows MttVDD root device installer helper for JMultiDisplay"
 authors = ["Jaludex"]
